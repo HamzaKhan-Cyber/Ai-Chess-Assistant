@@ -106,17 +106,27 @@ test('UI switches analysis modes exclusively and toggles the active style back t
 
 test('style switches preserve Auto/Ghost/arrow toggles and Stop resets all analysis buttons', () => {
   const harness = createHarness();
+  assert.equal(harness.component.isGhostModeActive, true, 'Ghost mode starts ON by default');
+  assert.equal(harness.component.isArrowsActive, false, 'Arrow mode starts OFF by default');
+  assert.match(harness.panel.innerHTML, /id="ca-ghost-btn"[^>]*>Ghost ON</);
+  assert.match(harness.panel.innerHTML, /id="ca-arrow-btn"[^>]*>Arrow</);
+
   harness.click('auto');
-  harness.click('ghost');
   harness.click('arrow');
   harness.click('attack');
   harness.click('defensive');
   assert.equal(harness.component.isAutoPlayActive, true);
-  assert.equal(harness.component.isGhostModeActive, true);
+  assert.equal(harness.component.isGhostModeActive, false, 'enabling Arrow turns Ghost off so arrows render');
+  assert.equal(harness.component.isArrowsActive, true);
+
+  harness.click('ghost');
+  assert.equal(harness.component.isGhostModeActive, true, 'enabling Ghost turns Arrow off');
   assert.equal(harness.component.isArrowsActive, false);
+
+  harness.click('arrow');
   harness.component.showInactiveState();
   assert.deepEqual(harness.activeModes(), []);
   assert.equal(harness.component.isAutoPlayActive, false);
-  assert.equal(harness.component.isGhostModeActive, false);
-  assert.equal(harness.component.isArrowsActive, true);
+  assert.equal(harness.component.isGhostModeActive, true, 'Stop resets Ghost back to ON by default');
+  assert.equal(harness.component.isArrowsActive, false, 'Stop resets Arrow back to OFF by default');
 });

@@ -38,8 +38,8 @@ export class PanelComponent {
   private isDefensiveModeActive = false;
   private isEloModeActive = false;
   private currentEloRating = 1500;
-  private isGhostModeActive = false;
-  private isArrowsActive = true;
+  private isGhostModeActive = true;
+  private isArrowsActive = false;
   private isPanicHidden = false;
   private isDragging = false;
   private dragOffset = { x: 0, y: 0 };
@@ -297,18 +297,18 @@ export class PanelComponent {
       defensiveBtn.textContent = '🛡️ Defensive';
     }
 
-    this.isGhostModeActive = false;
+    this.isGhostModeActive = true;
     const ghostBtn = this.getEl('ca-ghost-btn');
     if (ghostBtn) {
-      ghostBtn.classList.remove('active', 'ghost');
-      ghostBtn.textContent = 'Ghost';
+      ghostBtn.classList.add('active', 'ghost');
+      ghostBtn.textContent = 'Ghost ON';
     }
 
-    this.isArrowsActive = true;
+    this.isArrowsActive = false;
     const arrowBtn = this.getEl('ca-arrow-btn');
     if (arrowBtn) {
-      arrowBtn.classList.add('active', 'arrow');
-      arrowBtn.textContent = 'Arrow ON';
+      arrowBtn.classList.remove('active', 'arrow');
+      arrowBtn.textContent = 'Arrow';
     }
 
     const openingEl = this.getEl('ca-opening-badge');
@@ -807,10 +807,10 @@ export class PanelComponent {
           <button class="ca-action-btn" id="ca-auto-btn">Auto</button>
           <button class="ca-action-btn" id="ca-attack-btn" title="Attack: Active threats, checks, captures and pressure on the opponent king">⚔️ Attack</button>
           <button class="ca-action-btn" id="ca-defensive-btn" title="Defensive: King safety, protecting attacked pieces and solid positions">🛡️ Defensive</button>
-          <button class="ca-action-btn" id="ca-ghost-btn" title="Ghost Mode: Minimalist stealth dots (Ctrl+Shift+H to Panic Hide)">Ghost</button>
+          <button class="ca-action-btn active ghost" id="ca-ghost-btn" title="Ghost Mode: Minimalist stealth dots (Ctrl+Shift+H to Panic Hide)">Ghost ON</button>
           <button class="ca-action-btn" id="ca-power-btn" title="⚡ 10K ELO God-Mode: Maximum Depth 26, 256MB Hash, Brilliant (!!) Move Hunter">⚡ 10K Power</button>
           <button class="ca-action-btn" id="ca-elo-btn" title="Dynamic Elo & Skill Level (800 - 3000)">🎯 Elo</button>
-          <button class="ca-action-btn active arrow" id="ca-arrow-btn" title="Dynamic visual SVG arrows on board">Arrow ON</button>
+          <button class="ca-action-btn" id="ca-arrow-btn" title="Dynamic visual SVG arrows on board">Arrow</button>
           <button class="ca-action-btn" id="ca-switch-btn">Switch</button>
         </div>
 
@@ -918,20 +918,34 @@ export class PanelComponent {
     // Ghost mode
     panel.querySelector('#ca-ghost-btn')?.addEventListener('click', () => {
       this.isGhostModeActive = !this.isGhostModeActive;
-      const btn = panel.querySelector('#ca-ghost-btn') as HTMLElement;
+      const btn = panel.querySelector<HTMLElement>('#ca-ghost-btn');
       btn?.classList.toggle('active', this.isGhostModeActive);
       btn?.classList.toggle('ghost', this.isGhostModeActive);
-      if (btn) btn.textContent = this.isGhostModeActive ? 'Ghost ON' : 'Ghost';
+      if (btn !== null) btn.textContent = this.isGhostModeActive ? 'Ghost ON' : 'Ghost';
+      if (this.isGhostModeActive && this.isArrowsActive) {
+        this.isArrowsActive = false;
+        const arrowBtn = panel.querySelector<HTMLElement>('#ca-arrow-btn');
+        arrowBtn?.classList.remove('active', 'arrow');
+        if (arrowBtn !== null) arrowBtn.textContent = 'Arrow';
+        this.callbacks.onArrowToggle?.(false);
+      }
       this.callbacks.onGhostModeToggle?.(this.isGhostModeActive);
     });
 
     // Arrow toggle
     panel.querySelector('#ca-arrow-btn')?.addEventListener('click', () => {
       this.isArrowsActive = !this.isArrowsActive;
-      const btn = panel.querySelector('#ca-arrow-btn') as HTMLElement;
+      const btn = panel.querySelector<HTMLElement>('#ca-arrow-btn');
       btn?.classList.toggle('active', this.isArrowsActive);
       btn?.classList.toggle('arrow', this.isArrowsActive);
-      if (btn) btn.textContent = this.isArrowsActive ? 'Arrow ON' : 'Arrow';
+      if (btn !== null) btn.textContent = this.isArrowsActive ? 'Arrow ON' : 'Arrow';
+      if (this.isArrowsActive && this.isGhostModeActive) {
+        this.isGhostModeActive = false;
+        const ghostBtn = panel.querySelector<HTMLElement>('#ca-ghost-btn');
+        ghostBtn?.classList.remove('active', 'ghost');
+        if (ghostBtn !== null) ghostBtn.textContent = 'Ghost';
+        this.callbacks.onGhostModeToggle?.(false);
+      }
       this.callbacks.onArrowToggle?.(this.isArrowsActive);
     });
 

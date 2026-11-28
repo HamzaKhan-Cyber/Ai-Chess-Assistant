@@ -46,8 +46,8 @@ export class ChessAssistant {
   private attackModeActive = false;
   private defensiveModeActive = false;
   private eloModeActive = false;
-  private ghostModeActive = false;
-  private arrowsActive = true;
+  private ghostModeActive = true;
+  private arrowsActive = false;
   private panicHidden = false;
   private autoMoveTimer: ReturnType<typeof setTimeout> | null = null;
   private autoMoveGeneration = 0;
@@ -94,6 +94,9 @@ export class ChessAssistant {
     this.stopBoardTracking();
     this.playerColor = color;
     this.autoPlayManager.setPlayerColor(color);
+    if (typeof this.autoPlayManager.setGhostMode === 'function') {
+      this.autoPlayManager.setGhostMode(this.ghostModeActive);
+    }
 
     if (!this.engine.initialize()) {
       const errorMsg = this.engine.getLastErrorMessage();
@@ -147,10 +150,10 @@ export class ChessAssistant {
     this.attackModeActive = false;
     this.defensiveModeActive = false;
     this.eloModeActive = false;
-    this.ghostModeActive = false;
-    this.arrowsActive = true;
+    this.ghostModeActive = true;
+    this.arrowsActive = false;
     this.panicHidden = false;
-    this.autoPlayManager.setGhostMode(false);
+    this.autoPlayManager.setGhostMode(true);
     this.analysisManager.clearHistory();
     this.panel.updateOpening(null);
     this.panel.updateThreat(null);

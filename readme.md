@@ -146,10 +146,10 @@ After running `npm run build`, a **`dist/`** folder will be generated inside the
 | **Auto** | Automatically plays the suggested move on the board (supports Chess.com and Lichess, including pawn promotion). |
 | **⚔️ Attack** | MultiPV attacking play style that prioritizes active threats, checks, captures, and direct pressure on the opponent's king. |
 | **🛡️ Defensive** | MultiPV defensive play style that prioritizes king safety, protecting attacked/hanging pieces, and solid positional structures. |
-| **Ghost** | Stealth mode that hides bright board highlights and shows subtle minimal dots instead. Press **`Ctrl + Shift + H`** anytime for **Panic Hide** (instantly hides or restores the whole UI). |
+| **Ghost ON / OFF** | **Default ON at startup.** Stealth mode that hides bright board highlights and arrows, showing subtle minimal dots instead. Press **`Ctrl + Shift + H`** anytime for **Panic Hide** (instantly hides or restores the whole UI). |
 | **⚡ 10K Power** | Maximum engine power mode (Depth 26, 256MB Hash, MultiPV 4) with Brilliant (`!!`) tactical sacrifice detection. |
 | **🎯 Elo (800–3000)** | Adjustable human-like Elo rating mode (`1000`, `1500`, `2000`, `2500`, `MAX`) to match realistic player strength and lower ban risk. |
-| **Arrow ON / OFF** | Toggles the visual SVG move arrow overlay on the chess board. |
+| **Arrow ON / OFF** | **Default OFF.** Toggles the visual SVG move arrow overlay on the chess board (turning Arrow ON automatically turns Ghost OFF). |
 | **Switch** | Switches analysis perspective between White (`♔`) and Black (`♚`). |
 
 ### Live Panel Indicators
