@@ -94,11 +94,11 @@ function createHarness(randomValues = []) {
     DEFAULT_ENGINE_CONFIG: {
       workerPath: 'engine/stockfish.js',
       defaultDepth: 15,
-      autoPlayDepth: 2,
+      autoPlayDepth: 10,
     },
     POWER_ENGINE_CONFIG: {
-      defaultDepth: 26,
-      autoPlayDepth: 14,
+      defaultDepth: 22,
+      autoPlayDepth: 15,
       hashSizeMb: 256,
     },
     ATTACK_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 10, hashSizeMb: 64, multiPv: 5 },
@@ -169,6 +169,7 @@ test('retained Elo mode requests MultiPV 5 and selects a bounded alternative', (
 
   const request = harness.analyses().at(-1);
   assert.equal(request.multiPv, 5);
+  assert.equal(request.skillLevel, 9);
   assert.equal(request.depth, 8);
   assert.equal(request.hashSizeMb, 16);
 
@@ -213,7 +214,8 @@ test('Normal and Power quick analysis keep MultiPV 1 and their existing settings
 
   const normalRequest = harness.analyses().at(-1);
   assert.equal(normalRequest.multiPv, 1);
-  assert.equal(normalRequest.depth, 2);
+  assert.equal(normalRequest.skillLevel, 20);
+  assert.equal(normalRequest.depth, 10);
   assert.equal(normalRequest.hashSizeMb, 16);
 
   harness.emit({
@@ -226,7 +228,8 @@ test('Normal and Power quick analysis keep MultiPV 1 and their existing settings
   harness.engine.analyzeQuick(AFTER_E4_FEN);
   const powerRequest = harness.analyses().at(-1);
   assert.equal(powerRequest.multiPv, 1);
-  assert.equal(powerRequest.depth, 14);
+  assert.equal(powerRequest.skillLevel, 20);
+  assert.equal(powerRequest.depth, 15);
   assert.equal(powerRequest.hashSizeMb, 256);
 });
 
@@ -322,7 +325,8 @@ test('new style modes, Power and Elo are mutually exclusive without leaking sett
   harness.engine.setPowerMode(false);
   harness.engine.analyzeQuick(START_FEN);
   assert.equal(harness.analyses().at(-1).multiPv, 1);
-  assert.equal(harness.analyses().at(-1).depth, 2);
+  assert.equal(harness.analyses().at(-1).skillLevel, 20);
+  assert.equal(harness.analyses().at(-1).depth, 10);
 });
 
 test('style updates wait for exact scores and never compare different-depth candidates', () => {

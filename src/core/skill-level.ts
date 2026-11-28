@@ -22,6 +22,7 @@ export interface EloConfig {
   tier: EloTier;
   label: string;
   badge: string;
+  skillLevel: number;
   targetDepth: number;
   autoPlayDepth: number;
   maxLossCp: number;
@@ -51,6 +52,7 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'beginner',
       label: 'Beginner (800 - 1000)',
       badge: `🎯 ${rating} ELO (Beginner)`,
+      skillLevel: 1,
       targetDepth: 6,
       autoPlayDepth: 4,
       maxLossCp: 180,
@@ -67,6 +69,7 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'novice',
       label: 'Novice (1100 - 1300)',
       badge: `🎯 ${rating} ELO (Novice)`,
+      skillLevel: 5,
       targetDepth: 8,
       autoPlayDepth: 6,
       maxLossCp: 120,
@@ -83,6 +86,7 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'club',
       label: 'Club Player (1400 - 1600)',
       badge: `🎯 ${rating} ELO (Club)`,
+      skillLevel: 9,
       targetDepth: 12,
       autoPlayDepth: 8,
       maxLossCp: 85,
@@ -99,6 +103,7 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'advanced',
       label: 'Advanced (1700 - 1900)',
       badge: `🎯 ${rating} ELO (Advanced)`,
+      skillLevel: 13,
       targetDepth: 15,
       autoPlayDepth: 10,
       maxLossCp: 55,
@@ -115,6 +120,7 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'master',
       label: 'Master (2000 - 2300)',
       badge: `🎯 ${rating} ELO (Master)`,
+      skillLevel: 16,
       targetDepth: 18,
       autoPlayDepth: 12,
       maxLossCp: 35,
@@ -131,7 +137,8 @@ export function getEloConfig(rawRating: number): EloConfig {
       tier: 'grandmaster',
       label: 'Grandmaster (2400 - 2700)',
       badge: `🎯 ${rating} ELO (Grandmaster)`,
-      targetDepth: 22,
+      skillLevel: 19,
+      targetDepth: 20,
       autoPlayDepth: 14,
       maxLossCp: 20,
       bestProbability: 0.95,
@@ -146,8 +153,9 @@ export function getEloConfig(rawRating: number): EloConfig {
     tier: 'max',
     label: '10K God-Mode (2800+)',
     badge: `⚡ 10K ELO (God-Mode)`,
-    targetDepth: 26,
-    autoPlayDepth: 14,
+    skillLevel: 20,
+    targetDepth: 22,
+    autoPlayDepth: 15,
     maxLossCp: 0,
     bestProbability: 1.00,
     nearProbability: 0.00,

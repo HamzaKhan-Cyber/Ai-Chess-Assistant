@@ -24,6 +24,7 @@ interface AnalysisRequest {
   depth: Depth;
   hashSizeMb: number;
   multiPv: number;
+  skillLevel: number;
 }
 
 interface HostResponse {
@@ -139,6 +140,7 @@ export class EngineService {
         ? POWER_ENGINE_CONFIG.hashSizeMb
         : styleConfig?.hashSizeMb ?? 16,
       multiPv: this.eloRating !== null ? 5 : styleConfig?.multiPv ?? 1,
+      skillLevel: this.eloRating !== null ? getEloConfig(this.eloRating).skillLevel : 20,
     };
 
     this.state = 'analyzing';
@@ -355,6 +357,7 @@ export class EngineService {
       depth: request.depth,
       hashSizeMb: request.hashSizeMb,
       multiPv: request.multiPv,
+      skillLevel: request.skillLevel,
     }, sessionId);
   }
 

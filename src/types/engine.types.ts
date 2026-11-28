@@ -51,13 +51,13 @@ export type EngineEventListener = (event: EngineEvent) => void;
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   workerPath: 'engine/stockfish.js',
   defaultDepth: 15,
-  autoPlayDepth: 2,
+  autoPlayDepth: 10,
 };
 
 /** Supercharged 10,000 ELO God-Mode engine settings for Power Mode. */
 export const POWER_ENGINE_CONFIG = {
-  defaultDepth: 26,
-  autoPlayDepth: 14,
+  defaultDepth: 22,
+  autoPlayDepth: 15,
   hashSizeMb: 256,
 } as const;
 

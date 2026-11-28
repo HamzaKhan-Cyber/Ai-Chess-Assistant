@@ -67,6 +67,7 @@
     const requestedDepth = Number(message.depth);
     const requestedHash = Number(message.hashSizeMb);
     const requestedMultiPv = Number(message.multiPv);
+    const requestedSkillLevel = Number(message.skillLevel);
     return {
       requestId: message.requestId,
       fen: message.fen,
@@ -79,6 +80,9 @@
       multiPv: Number.isFinite(requestedMultiPv)
         ? Math.max(1, Math.min(5, Math.trunc(requestedMultiPv)))
         : 1,
+      skillLevel: Number.isFinite(requestedSkillLevel)
+        ? Math.max(0, Math.min(20, Math.trunc(requestedSkillLevel)))
+        : 20,
       cancelled: false,
     };
   };
@@ -92,6 +96,10 @@
     record.stopping = false;
 
     try {
+      if (record.appliedSkillLevel !== request.skillLevel) {
+        record.worker.postMessage(`setoption name Skill Level value ${request.skillLevel}`);
+        record.appliedSkillLevel = request.skillLevel;
+      }
       if (record.appliedMultiPv !== request.multiPv) {
         record.worker.postMessage(`setoption name MultiPV value ${request.multiPv}`);
         record.appliedMultiPv = request.multiPv;
@@ -131,6 +139,7 @@
       readyTimer: null,
       appliedMultiPv: null,
       appliedHashSizeMb: null,
+      appliedSkillLevel: 20,
       lastGeneration,
       restartAttempts,
       disposed: false,

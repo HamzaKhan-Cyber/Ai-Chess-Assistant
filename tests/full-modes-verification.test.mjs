@@ -35,12 +35,12 @@ test('VERIFICATION: Mode configurations and parameter integrity', () => {
 
   // Normal mode defaults
   assert.equal(DEFAULT_ENGINE_CONFIG.defaultDepth, 15);
-  assert.equal(DEFAULT_ENGINE_CONFIG.autoPlayDepth, 2);
+  assert.equal(DEFAULT_ENGINE_CONFIG.autoPlayDepth, 10);
 
   // Power mode defaults (10K ELO God-Mode)
-  assert.equal(POWER_ENGINE_CONFIG.defaultDepth, 26);
+  assert.equal(POWER_ENGINE_CONFIG.defaultDepth, 22);
   assert.equal(POWER_ENGINE_CONFIG.hashSizeMb, 256);
-  assert.equal(POWER_ENGINE_CONFIG.autoPlayDepth, 14);
+  assert.equal(POWER_ENGINE_CONFIG.autoPlayDepth, 15);
 
   assert.equal(ATTACK_ENGINE_CONFIG.defaultDepth, 18);
   assert.equal(ATTACK_ENGINE_CONFIG.hashSizeMb, 64);

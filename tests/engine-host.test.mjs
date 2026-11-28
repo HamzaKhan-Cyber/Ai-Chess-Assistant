@@ -291,3 +291,19 @@ test('restarts a failed worker, replays its request, and ignores stale worker ou
     [{ message: 'bestmove e2e4', requestId: 7 }]
   );
 });
+
+test('applies native Stockfish Skill Level for Elo requests and restores Skill Level 20 on normal requests', () => {
+  const harness = createHarness();
+  const worker = createEngine(harness);
+  worker.emitMessage('readyok');
+
+  analyze(harness, 1, 'fen-elo-beginner', { skillLevel: 1, multiPv: 5, depth: 6 });
+  assert.equal(worker.messages.includes('setoption name Skill Level value 1'), true);
+  worker.emitMessage('bestmove d2d3');
+
+  analyze(harness, 2, 'fen-back-to-normal', { skillLevel: 20, multiPv: 1, depth: 15 });
+  assert.deepEqual(
+    worker.messages.filter((m) => m.startsWith('setoption name Skill Level')),
+    ['setoption name Skill Level value 1', 'setoption name Skill Level value 20']
+  );
+});
