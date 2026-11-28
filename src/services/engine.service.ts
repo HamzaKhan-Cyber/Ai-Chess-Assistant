@@ -1,0 +1,580 @@
+/**
+ * Engine Service - serializes Stockfish work through the extension offscreen host.
+ */
+
+import { selectMoveForMode } from '@/core/play-style';
+import type { MoveCandidate } from '@/core/play-style';
+import { getEloConfig, selectEloMove } from '@/core/skill-level';
+import { ATTACK_ENGINE_CONFIG, DEFAULT_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG, POWER_ENGINE_CONFIG } from '@/types';
+import type {
+  AssistantMode,
+  Depth,
+  EngineConfig,
+  EngineEvent,
+  EngineEventListener,
+  EngineState,
+  FENString,
+  Score,
+  UCIMove,
+} from '@/types';
+
+interface AnalysisRequest {
+  requestId: number;
+  fen: FENString;
+  depth: Depth;
+  hashSizeMb: number;
+  multiPv: number;
+}
+
+interface HostResponse {
+  ok?: boolean;
+  error?: string;
+}
+
+interface HostEventMessage {
+  target?: string;
+  sessionId?: string;
+  type?: string;
+  message?: string;
+  requestId?: number;
+}
+
+const UCI_MOVE_PATTERN = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+
+function generateUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    try {
+      return crypto.randomUUID();
+    } catch {
+      // fallback below
+    }
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export class EngineService {
+  private sessionId: string | null = null;
+  private initialized = false;
+  private hostReady = false;
+  private pendingAnalysis: AnalysisRequest | null = null;
+  private latestAnalysis: AnalysisRequest | null = null;
+  private activeRequestId: number | null = null;
+  private requestSequence = 0;
+  private recoveryAttempted = false;
+  private messageHandler: ((message: unknown) => void) | null = null;
+  private state: EngineState = 'idle';
+  private config: EngineConfig;
+  private listeners: Set<EngineEventListener> = new Set();
+  private currentBestMove: UCIMove | null = null;
+  private currentScore: Score | null = null;
+  private currentDepth: Depth = 0;
+  private currentMate: number | null = null;
+  private powerMode = false;
+  private attackMode = false;
+  private defensiveMode = false;
+  private eloRating: number | null = null;
+  private candidates = new Map<number, MoveCandidate>();
+  private lastErrorMessage: string | null = null;
+
+  constructor(config: Partial<EngineConfig> = {}) {
+    this.config = { ...DEFAULT_ENGINE_CONFIG, ...config };
+  }
+
+  public initialize(): boolean {
+    try {
+      if (this.initialized) this.terminate();
+
+      this.sessionId = generateUUID();
+      this.initialized = true;
+      this.hostReady = false;
+      this.pendingAnalysis = null;
+      this.latestAnalysis = null;
+      this.activeRequestId = null;
+      this.recoveryAttempted = false;
+      this.candidates.clear();
+      this.state = 'idle';
+      this.lastErrorMessage = null;
+      this.setupMessageHandler();
+      this.createHost(this.sessionId);
+      return true;
+    } catch (error) {
+      const err = this.normalizeError(error);
+      const isContextInvalidated = err.message.toLowerCase().includes('context invalidated');
+      this.lastErrorMessage = isContextInvalidated
+        ? 'Extension was reloaded. Please refresh this page (F5 or Ctrl+R).'
+        : err.message;
+      console.error('[EngineService] Failed to initialize:', err);
+      this.state = 'error';
+      this.emit({ type: 'error', data: err });
+      return false;
+    }
+  }
+
+  public getLastErrorMessage(): string | null {
+    return this.lastErrorMessage;
+  }
+
+  /** Replace any older queued/running search with this position. */
+  public analyze(fen: FENString, depth?: Depth): void {
+    if (!this.initialized || this.sessionId === null) {
+      console.error('[EngineService] Engine host not initialized');
+      return;
+    }
+    if (!this.isValidFullFEN(fen)) {
+      console.warn('[EngineService] Ignoring invalid board position:', fen);
+      return;
+    }
+
+    const hostWasFailed = this.state === 'error';
+    const styleConfig = this.getStyleConfig();
+    const request: AnalysisRequest = {
+      requestId: ++this.requestSequence,
+      fen,
+      depth: depth ?? this.getAnalysisDepth(),
+      hashSizeMb: this.powerMode
+        ? POWER_ENGINE_CONFIG.hashSizeMb
+        : styleConfig?.hashSizeMb ?? 16,
+      multiPv: this.eloRating !== null ? 5 : styleConfig?.multiPv ?? 1,
+    };
+
+    this.state = 'analyzing';
+    this.currentBestMove = null;
+    this.currentScore = null;
+    this.currentDepth = 0;
+    this.currentMate = null;
+    this.candidates.clear();
+    this.activeRequestId = request.requestId;
+    this.latestAnalysis = request;
+    this.recoveryAttempted = false;
+
+    if (hostWasFailed) {
+      this.pendingAnalysis = request;
+      this.recoverHost(this.sessionId);
+      return;
+    }
+
+    if (!this.hostReady) {
+      // Only the newest position matters while Stockfish is loading.
+      this.pendingAnalysis = request;
+      return;
+    }
+
+    this.dispatchAnalysis(request);
+  }
+
+  public analyzeQuick(fen: FENString): void {
+    this.analyze(fen, this.getAutoPlayDepth());
+  }
+
+  public setPowerMode(active: boolean): void {
+    this.powerMode = active;
+    if (active) { this.attackMode = false; this.defensiveMode = false; this.eloRating = null; }
+  }
+
+  public isPowerModeActive(): boolean {
+    return this.powerMode;
+  }
+
+  public setAttackMode(active: boolean): void {
+    this.attackMode = active;
+    if (active) { this.powerMode = false; this.defensiveMode = false; this.eloRating = null; }
+  }
+
+  public isAttackModeActive(): boolean {
+    return this.attackMode;
+  }
+
+  public setDefensiveMode(active: boolean): void {
+    this.defensiveMode = active;
+    if (active) { this.powerMode = false; this.attackMode = false; this.eloRating = null; }
+  }
+
+  public isDefensiveModeActive(): boolean {
+    return this.defensiveMode;
+  }
+
+  public setElo(rating: number | null): void {
+    this.eloRating = rating === null ? null : getEloConfig(rating).rating;
+    if (rating !== null) {
+      this.powerMode = false;
+      this.attackMode = false;
+      this.defensiveMode = false;
+    }
+  }
+
+  public getElo(): number | null {
+    return this.eloRating;
+  }
+
+  public isEloModeActive(): boolean {
+    return this.eloRating !== null;
+  }
+
+  public getAnalysisDepth(): Depth {
+    if (this.eloRating !== null) return getEloConfig(this.eloRating).targetDepth;
+    if (this.powerMode) return POWER_ENGINE_CONFIG.defaultDepth;
+    return this.getStyleConfig()?.defaultDepth ?? this.config.defaultDepth;
+  }
+
+  public getAutoPlayDepth(): Depth {
+    if (this.eloRating !== null) return getEloConfig(this.eloRating).autoPlayDepth;
+    const styleConfig = this.getStyleConfig();
+    if (styleConfig !== null) return styleConfig.autoPlayDepth;
+    return this.powerMode ? POWER_ENGINE_CONFIG.autoPlayDepth : this.config.autoPlayDepth;
+  }
+
+  public stop(): void {
+    if (!this.initialized || this.sessionId === null) return;
+
+    const generation = ++this.requestSequence;
+    this.pendingAnalysis = null;
+    this.latestAnalysis = null;
+    this.activeRequestId = null;
+    this.currentBestMove = null;
+    this.currentMate = null;
+    this.candidates.clear();
+    this.state = 'stopped';
+    this.sendToHost({ type: 'engine-stop', generation }, this.sessionId);
+  }
+
+  public terminate(): void {
+    const oldSessionId = this.sessionId;
+
+    // Clear local identity first so late replies from the old worker are harmless.
+    this.sessionId = null;
+    this.initialized = false;
+    this.hostReady = false;
+    this.pendingAnalysis = null;
+    this.latestAnalysis = null;
+    this.activeRequestId = null;
+    this.currentBestMove = null;
+    this.currentMate = null;
+    this.candidates.clear();
+    this.state = 'idle';
+
+    if (this.messageHandler) chrome.runtime.onMessage.removeListener(this.messageHandler);
+    this.messageHandler = null;
+
+    if (oldSessionId !== null) {
+      void chrome.runtime.sendMessage({
+        target: 'background',
+        type: 'engine-terminate',
+        sessionId: oldSessionId,
+      }).catch(() => {
+        // The tab/background may already be shutting down.
+      });
+    }
+  }
+
+  public getState(): EngineState {
+    return this.state;
+  }
+
+  public getBestMove(): UCIMove | null {
+    return this.currentBestMove;
+  }
+
+  public getScore(): Score | null {
+    return this.currentScore;
+  }
+
+  public getDepth(): Depth {
+    return this.currentDepth;
+  }
+
+  public getMate(): number | null {
+    return this.currentMate;
+  }
+
+  public subscribe(listener: EngineEventListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private setupMessageHandler(): void {
+    if (this.messageHandler) return;
+
+    this.messageHandler = (incomingMessage: unknown): void => {
+      if (typeof incomingMessage !== 'object' || incomingMessage === null) return;
+      const data = incomingMessage as HostEventMessage;
+      if (data.target !== 'content' || data.sessionId !== this.sessionId) return;
+
+      if (data.type === 'ready') {
+        this.hostReady = true;
+        if (this.latestAnalysis === null) this.recoveryAttempted = false;
+        this.emit({ type: 'ready', data: null });
+        const pending = this.pendingAnalysis;
+        if (pending) this.dispatchAnalysis(pending);
+        return;
+      }
+
+      if (data.type === 'error') {
+        this.handleHostError(
+          new Error(data.message ?? 'Stockfish engine failed to load'),
+          data.sessionId
+        );
+        return;
+      }
+
+      if (
+        data.type !== 'message' ||
+        typeof data.message !== 'string' ||
+        typeof data.requestId !== 'number' ||
+        data.requestId !== this.activeRequestId
+      ) {
+        return;
+      }
+
+      if (data.message.startsWith('bestmove')) {
+        this.handleBestMove(data.message, data.requestId);
+      } else if (data.message.startsWith('info')) {
+        this.handleInfo(data.message);
+      }
+    };
+
+    chrome.runtime.onMessage.addListener(this.messageHandler);
+  }
+
+  private createHost(sessionId: string): void {
+    this.sendToHost({ type: 'engine-create' }, sessionId);
+  }
+
+  private dispatchAnalysis(request: AnalysisRequest): void {
+    const sessionId = this.sessionId;
+    if (sessionId === null || request.requestId !== this.activeRequestId) return;
+
+    this.pendingAnalysis = null;
+    this.sendToHost({
+      type: 'engine-analyze',
+      requestId: request.requestId,
+      fen: request.fen,
+      depth: request.depth,
+      hashSizeMb: request.hashSizeMb,
+      multiPv: request.multiPv,
+    }, sessionId);
+  }
+
+  private sendToHost(
+    payload: Record<string, unknown>,
+    sessionId: string
+  ): void {
+    void chrome.runtime.sendMessage({
+      target: 'background',
+      sessionId,
+      ...payload,
+    }).then((response: HostResponse | undefined) => {
+      if (response?.ok === false) {
+        this.handleHostError(new Error(response.error ?? 'Engine host request failed'), sessionId);
+      }
+    }).catch((error: unknown) => this.handleHostError(error, sessionId));
+  }
+
+  private handleHostError(error: unknown, failedSessionId: string | null): void {
+    if (
+      failedSessionId === null ||
+      failedSessionId !== this.sessionId ||
+      !this.initialized
+    ) return;
+    const normalizedError = this.normalizeError(error);
+    console.error('[EngineService] Engine host error:', normalizedError);
+    this.hostReady = false;
+
+    // The offscreen host already retries a crashed worker. One fresh session also
+    // recovers transport/offscreen failures without asking the user to Stop/Start.
+    if (!this.recoveryAttempted) {
+      this.recoveryAttempted = true;
+      this.recoverHost(failedSessionId);
+      return;
+    }
+
+    this.state = 'error';
+    this.emit({ type: 'error', data: normalizedError });
+  }
+
+  private recoverHost(oldSessionId: string): void {
+    const replay = this.latestAnalysis;
+    const newSessionId = generateUUID();
+    this.sessionId = newSessionId;
+    this.hostReady = false;
+    this.pendingAnalysis = replay;
+
+    void chrome.runtime.sendMessage({
+      target: 'background',
+      type: 'engine-terminate',
+      sessionId: oldSessionId,
+    }).catch(() => {
+      // A failed old-session cleanup cannot affect the newly generated identity.
+    });
+
+    this.createHost(newSessionId);
+  }
+
+  private handleBestMove(message: string, requestId: number): void {
+    if (requestId !== this.activeRequestId) return;
+    const stockfishBestMove = message.split(/\s+/)[1];
+
+    let selectedMove = stockfishBestMove;
+    let selectedScore = this.currentScore;
+    let selectedDepth = this.currentDepth;
+    let selectedMate = this.currentMate;
+    if (this.eloRating !== null) {
+      const selected = selectEloMove(
+        [...this.candidates.values()],
+        this.eloRating
+      );
+      if (selected !== null) {
+        selectedMove = selected.move;
+        selectedScore = selected.score;
+        selectedDepth = selected.depth;
+        selectedMate = selected.mate ?? null;
+      }
+    } else if (this.attackMode || this.defensiveMode) {
+      const selected = selectMoveForMode(
+        [...this.candidates.values()],
+        this.getAssistantMode(),
+        this.latestAnalysis?.fen
+      );
+      if (selected !== null) {
+        selectedMove = selected.move;
+        selectedScore = selected.score;
+        selectedDepth = selected.depth;
+        selectedMate = selected.mate ?? null;
+      }
+    }
+
+    this.state = 'idle';
+    this.activeRequestId = null;
+    this.latestAnalysis = null;
+    this.pendingAnalysis = null;
+    this.recoveryAttempted = false;
+    this.candidates.clear();
+
+    if (!selectedMove || !UCI_MOVE_PATTERN.test(selectedMove)) return;
+
+    this.currentBestMove = selectedMove;
+    this.currentScore = selectedScore;
+    this.currentDepth = selectedDepth;
+    this.currentMate = selectedMate;
+    this.emit({
+      type: 'bestmove',
+      data: {
+        bestMove: selectedMove,
+        score: selectedScore,
+        depth: selectedDepth,
+        pv: [selectedMove],
+      },
+    });
+  }
+
+  private handleInfo(message: string): void {
+    const centipawnMatch = message.match(/score cp (-?\d+)/);
+    const mateMatch = message.match(/score mate (-?\d+)/);
+    const depthMatch = message.match(/depth (\d+)/);
+    const multiPvMatch = message.match(/multipv (\d+)/);
+    const pvMatch = message.match(/ pv ([a-h][1-8][a-h][1-8](?:[qrbn])?)/);
+
+    if (!depthMatch || !pvMatch || (!centipawnMatch && !mateMatch)) return;
+    if ((this.attackMode || this.defensiveMode) && /\b(?:lowerbound|upperbound)\b/.test(message)) return;
+
+    const score = centipawnMatch
+      ? Number.parseInt(centipawnMatch[1], 10)
+      : Math.sign(Number.parseInt(mateMatch![1], 10)) * 100_000;
+    const depth = Number.parseInt(depthMatch[1], 10);
+    const move = pvMatch[1];
+    const pv = message.slice(message.indexOf(' pv ') + 4).trim().split(/\s+/)
+      .filter((token) => UCI_MOVE_PATTERN.test(token));
+    const multiPv = multiPvMatch ? Number.parseInt(multiPvMatch[1], 10) : 1;
+    const mate = mateMatch ? Number.parseInt(mateMatch[1], 10) : null;
+
+    const previousCandidate = this.candidates.get(multiPv);
+    if (
+      previousCandidate === undefined ||
+      depth >= previousCandidate.depth
+    ) {
+      this.candidates.set(multiPv, { move, score, depth, multipv: multiPv, mate, pv });
+    }
+
+    if (this.attackMode || this.defensiveMode) {
+      // A completed five-line cohort gives a stable style choice. PV1 still
+      // provides fast provisional updates while the other lines are searched.
+      if (multiPv !== 1 && multiPv !== 5) return;
+      const selected = selectMoveForMode(
+        [...this.candidates.values()],
+        this.getAssistantMode(),
+        this.latestAnalysis?.fen
+      );
+      if (selected !== null) {
+        this.currentScore = selected.score;
+        this.currentDepth = selected.depth;
+        this.currentBestMove = selected.move;
+        this.currentMate = selected.mate ?? null;
+        this.emit({ type: 'info', data: { depth: selected.depth, score: selected.score, pv: selected.move } });
+      }
+      return;
+    }
+
+    // Other MultiPV lines are collected silently. Showing them as live updates
+    // would make the board highlight jump between several candidate moves.
+    if (multiPv !== 1) return;
+
+    this.currentScore = score;
+    this.currentDepth = depth;
+    this.currentBestMove = move;
+    this.currentMate = mate;
+    this.emit({ type: 'info', data: { depth, score, pv: move } });
+  }
+
+  private getAssistantMode(): AssistantMode {
+    if (this.attackMode) return 'attack';
+    if (this.defensiveMode) return 'defensive';
+    if (this.eloRating !== null) return 'elo';
+    return this.powerMode ? 'power' : 'normal';
+  }
+
+  private getStyleConfig(): typeof ATTACK_ENGINE_CONFIG | typeof DEFENSIVE_ENGINE_CONFIG | null {
+    return this.attackMode ? ATTACK_ENGINE_CONFIG : this.defensiveMode ? DEFENSIVE_ENGINE_CONFIG : null;
+  }
+
+  private isValidFullFEN(fen: string): boolean {
+    const [placement, turn] = fen.trim().split(/\s+/);
+    if (!placement || (turn !== 'w' && turn !== 'b')) return false;
+
+    const ranks = placement.split('/');
+    if (ranks.length !== 8) return false;
+
+    let whiteKings = 0;
+    let blackKings = 0;
+    for (const rank of ranks) {
+      let squares = 0;
+      for (const token of rank) {
+        if (/^[1-8]$/.test(token)) squares += Number(token);
+        else if (/^[prnbqkPRNBQK]$/.test(token)) {
+          squares++;
+          if (token === 'K') whiteKings++;
+          if (token === 'k') blackKings++;
+        } else return false;
+      }
+      if (squares !== 8) return false;
+    }
+
+    return whiteKings === 1 && blackKings === 1;
+  }
+
+  private normalizeError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+
+  private emit(event: EngineEvent): void {
+    this.listeners.forEach((listener) => {
+      try {
+        listener(event);
+      } catch (error) {
+        console.error('[EngineService] Listener error:', error);
+      }
+    });
+  }
+}
