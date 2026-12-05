@@ -366,3 +366,22 @@ test('style updates wait for exact scores and never compare different-depth cand
   harness.emit({ type: 'message', requestId: request.requestId, message: 'bestmove a2a3' });
   assert.equal(harness.engine.getBestMove(), 'a2a3');
 });
+
+test('movetime mid-iteration cutoff preserves the last completed same-depth MultiPV cohort', () => {
+  const harness = createHarness();
+  harness.engine.setBrilliantMode(true);
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
+  harness.engine.analyzeQuick(greekGiftFen);
+  const req = harness.analyses().at(-1);
+
+  // Full cohort completes at depth 12
+  harness.emit({ type: 'message', requestId: req.requestId, message: 'info depth 12 multipv 1 score cp 155 pv e1g1 d5c4' });
+  harness.emit({ type: 'message', requestId: req.requestId, message: 'info depth 12 multipv 2 score cp 145 pv d3h7 g8h7' });
+  harness.emit({ type: 'message', requestId: req.requestId, message: 'info depth 12 multipv 3 score cp 90 pv b2b3 c8d7' });
+
+  // PV1 steps to depth 13 right before movetime cuts off the search
+  harness.emit({ type: 'message', requestId: req.requestId, message: 'info depth 13 multipv 1 score cp 158 pv e1g1 d5c4' });
+  harness.emit({ type: 'message', requestId: req.requestId, message: 'bestmove e1g1' });
+
+  assert.equal(harness.engine.getBestMove(), 'd3h7', 'completed depth-12 cohort is preserved across movetime cutoff');
+});

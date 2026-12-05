@@ -80,6 +80,7 @@ export class EngineService {
   private defensiveMode = false;
   private eloRating: number | null = null;
   private candidates = new Map<number, MoveCandidate>();
+  private completedCohort: MoveCandidate[] = [];
   private lastCandidates: MoveCandidate[] = [];
   private lastErrorMessage: string | null = null;
 
@@ -99,6 +100,7 @@ export class EngineService {
       this.activeRequestId = null;
       this.recoveryAttempted = false;
       this.candidates.clear();
+      this.completedCohort = [];
       this.state = 'idle';
       this.lastErrorMessage = null;
       this.setupMessageHandler();
@@ -150,6 +152,7 @@ export class EngineService {
     this.currentDepth = 0;
     this.currentMate = null;
     this.candidates.clear();
+    this.completedCohort = [];
     this.lastCandidates = [];
     this.activeRequestId = request.requestId;
     this.latestAnalysis = request;
@@ -251,6 +254,7 @@ export class EngineService {
     this.currentBestMove = null;
     this.currentMate = null;
     this.candidates.clear();
+    this.completedCohort = [];
     this.state = 'stopped';
     this.sendToHost({ type: 'engine-stop', generation }, this.sessionId);
   }
@@ -268,6 +272,7 @@ export class EngineService {
     this.currentBestMove = null;
     this.currentMate = null;
     this.candidates.clear();
+    this.completedCohort = [];
     this.state = 'idle';
 
     if (this.messageHandler) chrome.runtime.onMessage.removeListener(this.messageHandler);
@@ -433,9 +438,29 @@ export class EngineService {
     this.createHost(newSessionId);
   }
 
+  private resolveEffectiveCohort(): MoveCandidate[] {
+    const live = [...this.candidates.values()];
+    const livePv1 = this.candidates.get(1);
+    const hasSameDepthAlt =
+      livePv1 !== undefined &&
+      live.some((c) => c.multipv !== 1 && c.depth === livePv1.depth);
+
+    if (hasSameDepthAlt || this.completedCohort.length < 2) {
+      return live;
+    }
+
+    // movetime cut off mid-iteration right after PV1 stepped to depth d+1:
+    // fall back to the last complete same-depth cohort at depth d so PV2..k are never lost.
+    if (livePv1 !== undefined && this.completedCohort[0].depth >= livePv1.depth - 1) {
+      return this.completedCohort;
+    }
+    return live;
+  }
+
   private handleBestMove(message: string, requestId: number): void {
     if (requestId !== this.activeRequestId) return;
     const stockfishBestMove = message.split(/\s+/)[1];
+    const effectiveCohort = this.resolveEffectiveCohort();
 
     let selectedMove = stockfishBestMove;
     let selectedScore = this.currentScore;
@@ -443,7 +468,7 @@ export class EngineService {
     let selectedMate = this.currentMate;
     if (this.eloRating !== null) {
       const selected = selectEloMove(
-        [...this.candidates.values()],
+        effectiveCohort,
         this.eloRating
       );
       if (selected !== null) {
@@ -454,7 +479,7 @@ export class EngineService {
       }
     } else if (this.brilliantMode || this.attackMode || this.defensiveMode) {
       const selected = selectMoveForMode(
-        [...this.candidates.values()],
+        effectiveCohort,
         this.getAssistantMode(),
         this.latestAnalysis?.fen
       );
@@ -471,8 +496,9 @@ export class EngineService {
     this.latestAnalysis = null;
     this.pendingAnalysis = null;
     this.recoveryAttempted = false;
-    this.lastCandidates = [...this.candidates.values()];
+    this.lastCandidates = effectiveCohort;
     this.candidates.clear();
+    this.completedCohort = [];
 
     if (!selectedMove || !UCI_MOVE_PATTERN.test(selectedMove)) return;
 
@@ -517,7 +543,16 @@ export class EngineService {
       depth >= previousCandidate.depth
     ) {
       this.candidates.set(multiPv, { move, score, depth, multipv: multiPv, mate, pv });
-      this.lastCandidates = [...this.candidates.values()];
+      const liveValues = [...this.candidates.values()];
+      const pv1 = this.candidates.get(1);
+      if (
+        pv1 !== undefined &&
+        liveValues.length >= 2 &&
+        liveValues.every((c) => c.depth === pv1.depth)
+      ) {
+        this.completedCohort = liveValues.map((c) => ({ ...c }));
+      }
+      this.lastCandidates = this.resolveEffectiveCohort();
     }
 
     if (this.brilliantMode || this.attackMode || this.defensiveMode) {
@@ -525,7 +560,7 @@ export class EngineService {
       const cohortSize = this.brilliantMode ? BRILLIANT_ENGINE_CONFIG.multiPv : 5;
       if (multiPv !== 1 && multiPv !== cohortSize) return;
       const selected = selectMoveForMode(
-        [...this.candidates.values()],
+        this.resolveEffectiveCohort(),
         this.getAssistantMode(),
         this.latestAnalysis?.fen
       );

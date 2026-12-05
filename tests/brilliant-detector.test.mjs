@@ -119,9 +119,9 @@ test('Point 4 Fix: Pinned attacker, defended unprofitable capture, and Scholar M
 });
 
 test('Point 4 Fix: Unavoidable material loss from an existing fork is NOT misclassified as a sacrifice', () => {
-  // Black Knight on d3 forks White Rooks on b2 and f4 with no intermediate checks available; every legal move loses 500
-  const forkedFen = 'k2b4/ppp5/8/8/1P3R2/3n4/1R3P2/6K1 w - - 0 1';
-  const res = classifyTacticalMove(forkedFen, 'f4f5', 120, 'w', null, 16);
+  // Black Knight on d3 forks White Rooks on b2 and f4 (Kc7 sheltered by b7,c6,d7 so no checks exist); every legal move loses >= 400
+  const forkedFen = '8/ppkp4/2p5/8/1P3R2/3n4/1R3P2/6K1 w - - 0 1';
+  const res = classifyTacticalMove(forkedFen, 'b2d2', 120, 'w', null, 16);
   assert.equal(res.isBrilliant, false);
   assert.equal(res.voluntarySeeLoss, 0);
 });
@@ -155,4 +155,29 @@ test('Point 5 Fix: Shallow horizon (< depth 10) never triggers premature !! labe
   const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
   const shallow = classifyTacticalMove(greekGiftFen, 'd3h7', 320, 'w', null, 6);
   assert.equal(shallow.isBrilliant, false);
+});
+
+test('Audit Fixes: 0.00 draw-saving sacrifice is !!, uncovered Queen trap is NOT sacrifice, spite-check fork is NOT sacrifice', () => {
+  // 1. Saving a lost position (-450 safe move) into a 0.00 stalemate/perpetual draw via Rook sacrifice Rxg7+!
+  const fortressFen = '6k1/6pp/8/8/8/6R1/q6P/7K w - - 0 1';
+  const savingRes = classifyTacticalMove(fortressFen, 'g3g7', 0, 'w', null, 14, [
+    { move: 'g3g7', score: 0, depth: 14, multipv: 1, mate: null },
+    { move: 'h2h3', score: -450, depth: 14, multipv: 2, mate: null },
+  ]);
+  assert.equal(savingRes.isBrilliant, true);
+  assert.equal(savingRes.sacrificeKind, 'direct');
+
+  // 2. Uncovered Queen Trap: White plays Nxd5 where e6xd5 opens the e-file for Re1xe8(Q)!
+  // Capturing on d5 loses Black's Queen, so Nxd5 is a trap (0 net loss), NOT a sacrifice!
+  const uncoveredQueenFen = '4q1k1/5ppp/4p3/3p4/8/2N5/5PPP/4R1K1 w - - 0 1';
+  const trapRes = classifyTacticalMove(uncoveredQueenFen, 'c3d5', 280, 'w', null, 14);
+  assert.equal(trapRes.voluntarySeeLoss, 0);
+  assert.equal(trapRes.isBrilliant, false);
+
+  // 3. Spite-check baseline filter: White has a corner spite-check h6xg7+ Kg8
+  // while Nd3 still forks Rb2 and Rf4 on the next move -> b2d2 is NOT a Brilliant sacrifice!
+  const spiteCheckForkFen = '7k/6p1/5p1P/8/1P3R2/3n4/1R3P2/6K1 w - - 0 1';
+  const spiteRes = classifyTacticalMove(spiteCheckForkFen, 'b2d2', 120, 'w', null, 14);
+  assert.equal(spiteRes.sacrificeKind, 'none');
+  assert.equal(spiteRes.isBrilliant, false);
 });

@@ -56,6 +56,11 @@ test('Brilliant Mode enforces strict Win-Probability, Legal SEE, and zero Phase-
     candidate('d3h7', 150, 2, { depth: 8 }),
   ];
   assert.equal(selectMoveForMode(shallowChoices, 'brilliant', greekGiftFen).move, 'e1g1');
+
+  // 5. Sharp Theoretical Opening Book: steers into tactical Italian (Bc4) over quiet Bb5/d3 when within 1.2% EP
+  const italianSetupFen = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3';
+  const openingChoices = [candidate('f1b5', 32, 1), candidate('f1c4', 25, 2)];
+  assert.equal(selectMoveForMode(openingChoices, 'brilliant', italianSetupFen).move, 'f1c4');
 });
 
 test('Black uses its own king/piece safety and attacks White, not hard-coded board zones', () => {

@@ -37,10 +37,34 @@ export const DEFENSIVE_MAX_LOSS_CP = 35;
 export const BRILLIANT_MAX_EP_LOSS = 0.015;
 /** Stricter Expected Points loss cap for Exchange Sacrifices (must essentially be #1 move) */
 export const BRILLIANT_EXCHANGE_MAX_EP_LOSS = 0.006;
+/** Tight virtual-tie band (~6 cp) where sharp non-trading moves break exact PV1 ties without eval bleed */
+export const BRILLIANT_TIE_EP_BAND = 0.006;
+/** Sharp book opening preference band (<= 1.2% EP of PV1) to steer into tactical battlegrounds */
+export const BRILLIANT_BOOK_EP_BAND = 0.012;
 /** If a safe non-sacrificial move already reaches >= 78% Expected Points (~+345 cp), position is already won */
 export const BRILLIANT_ALREADY_WINNING_EP = 0.78;
 /** Minimum search depth required before overriding PV1 with an alternative MultiPV sacrifice */
 export const BRILLIANT_MIN_OVERRIDE_DEPTH = 10;
+
+/** Curated sharp theoretical book continuations (only selected if validated by Stockfish MultiPV within 1.2% EP). */
+const SHARP_OPENING_MOVES: Readonly<Record<string, readonly string[]>> = {
+  // Starting position -> 1. e4 (sharpest open tactical game)
+  'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w': ['e2e4'],
+  // 1. e4 -> 1... c5 (Sicilian) or 1... e5
+  'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b': ['c7c5', 'e7e5'],
+  // 1. e4 e5 2. Nf3 Nc6 -> 3. Bc4 (Italian / Evans / Fried Liver complex) or 3. d4 (Scotch)
+  'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w': ['f1c4', 'd2d4'],
+  // Italian 3. Bc4 Bc5 -> 4. c3 (Greco d4!) or 4. b4 (Evans Gambit)
+  'r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w': ['c2c3', 'b2b4'],
+  // Italian 3. Bc4 Nf6 (Two Knights) -> 4. Ng5 (Knight Attack) or 4. d4
+  'r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w': ['f3g5', 'd2d4'],
+  // Greco Italian 4. c3 Nf6 -> 5. d4!
+  'r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R w': ['d2d4'],
+  // Sicilian 1. e4 c5 -> 2. Nf3 -> 3. d4 (Open Sicilian)
+  'rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b': ['d7d6', 'b8c6'],
+  'rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w': ['d2d4'],
+  'r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w': ['d2d4'],
+};
 
 const WIN_PROB_K = 0.00368208;
 const MOVE_PATTERN = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
@@ -128,8 +152,11 @@ export function isBrilliantCandidate(
   if (epLoss > maxAllowedEpLoss) return false;
 
   const isWinningMate = candidateMate !== null && candidateMate !== undefined && candidateMate > 0;
-  const minRequiredEp = sacrifice.kind === 'exchange' ? 0.55 : 0.52;
-  if (!isWinningMate && candEp < minRequiredEp) return false;
+  // Saving resource: sacrificing material to rescue a losing position into a >= 0.00 draw!
+  const isSavingDrawResource =
+    bestSafeAlternativeEp !== null && bestSafeAlternativeEp <= 0.36 && candEp >= 0.47;
+  const minRequiredEp = sacrifice.kind === 'exchange' ? 0.53 : 0.48;
+  if (!isWinningMate && !isSavingDrawResource && candEp < minRequiredEp) return false;
 
   // Do not award !! if a quiet non-sacrificial move already wins effortlessly
   if (bestSafeAlternativeEp !== null && bestSafeAlternativeEp >= BRILLIANT_ALREADY_WINNING_EP) {
@@ -215,19 +242,60 @@ export function selectMoveForMode(
       )
     );
 
-    if (validBrilliants.length === 0) {
-      // No genuine !! sacrifice exists -> play Stockfish #1 move (PV1) with 0.00 eval bleed!
-      return best;
+    if (validBrilliants.length > 0) {
+      validBrilliants.sort(
+        (a, b) =>
+          expectedPoints(b.candidate.score, b.candidate.mate) -
+            expectedPoints(a.candidate.score, a.candidate.mate) ||
+          b.sac.voluntarySeeLoss - a.sac.voluntarySeeLoss ||
+          a.candidate.multipv - b.candidate.multipv
+      );
+      return validBrilliants[0].candidate;
     }
 
-    validBrilliants.sort(
-      (a, b) =>
-        expectedPoints(b.candidate.score, b.candidate.mate) -
-          expectedPoints(a.candidate.score, a.candidate.mate) ||
-        b.sac.voluntarySeeLoss - a.sac.voluntarySeeLoss ||
-        a.candidate.multipv - b.candidate.multipv
-    );
-    return validBrilliants[0].candidate;
+    const bestEp = expectedPoints(best.score, best.mate);
+
+    // Sharp Theoretical Opening Book: steer into tactical battlegrounds if Stockfish confirms <= 1.2% EP
+    if (fen !== undefined) {
+      const [placement, turn] = fen.trim().split(/\s+/);
+      const sharpMoves = SHARP_OPENING_MOVES[`${placement} ${turn}`];
+      if (sharpMoves !== undefined) {
+        for (const bookMove of sharpMoves) {
+          const match = nonMates.find(
+            (c) =>
+              c.move === bookMove &&
+              bestEp - expectedPoints(c.score, c.mate) <= BRILLIANT_BOOK_EP_BAND
+          );
+          if (match !== undefined) return match;
+        }
+      }
+    }
+
+    // Virtual-tie breaker (<= 0.6% EP / ~6 cp): keep Queens/pieces alive & prefer King-zone pressure
+    // without bleeding evaluation when no sacrifice exists yet.
+    const baselineBoard = inspectPosition(position.board, position.turn);
+    let tiedPick = best;
+    let bestTieSharpness = Number.NEGATIVE_INFINITY;
+    for (const candidate of nonMates) {
+      if (bestEp - expectedPoints(candidate.score, candidate.mate) > BRILLIANT_TIE_EP_BAND) continue;
+      const feat = inspectMove(position, candidate);
+      if (feat === null) continue;
+      const tradePenalty = feat.captureValue >= 300 ? 30 : 0;
+      const sharpness =
+        (feat.givesCheck ? 80 : 0) +
+        feat.enemyKingPressure * 12 +
+        (feat.enemyExposure - baselineBoard.enemyExposure) * 0.4 +
+        (feat.activity - baselineBoard.activity) * 1.2 -
+        tradePenalty;
+      if (
+        sharpness > bestTieSharpness ||
+        (sharpness === bestTieSharpness && candidate.multipv < tiedPick.multipv)
+      ) {
+        tiedPick = candidate;
+        bestTieSharpness = sharpness;
+      }
+    }
+    return tiedPick;
   }
 
   const baseline = inspectPosition(position.board, position.turn);
@@ -552,7 +620,7 @@ function seeCapture(position: Position, captureMove: string): number {
   return immediateGain - replySee;
 }
 
-/** Compute the net SEE material loss offered by playing `move` from `position`. */
+/** Compute the net SEE material loss offered by playing `move` from `position` (with uncovered counter-trap guard). */
 function computeRawMoveSeeLoss(
   position: Position,
   move: string
@@ -568,17 +636,47 @@ function computeRawMoveSeeLoss(
     Math.max(0, material(next.board, side) - material(position.board, side));
 
   const enemyCaptures = generateLegalMoves(next, true);
+  if (enemyCaptures.length === 0) {
+    return { netLoss: 0, refutationTargetIdx: -1, victimPiece: null };
+  }
+
+  // Pre-existing captures available to `side` before enemy's capture (used to detect newly-uncovered pins/x-rays)
+  const sideTurnBeforeCap: Position = { board: next.board, turn: side, ep: -1 };
+  const preExistingBySq = new Map<number, number>();
+  for (const preCap of generateLegalMoves(sideTurnBeforeCap, true)) {
+    const sq = squareIndex(preCap.slice(2, 4));
+    const g = seeCapture(sideTurnBeforeCap, preCap);
+    if (g > (preExistingBySq.get(sq) ?? 0)) preExistingBySq.set(sq, g);
+  }
+
   let maxEnemyGain = 0;
   let refutationTargetIdx = -1;
   let victimPiece: string | null = null;
 
   for (const cap of enemyCaptures) {
-    const gain = seeCapture(next, cap);
-    if (gain > maxEnemyGain) {
-      maxEnemyGain = gain;
-      const sqIdx = squareIndex(cap.slice(2, 4));
-      refutationTargetIdx = sqIdx;
-      victimPiece = next.board[sqIdx];
+    const sameSqGain = seeCapture(next, cap);
+    if (sameSqGain <= 0) continue;
+
+    const capSqIdx = squareIndex(cap.slice(2, 4));
+    let uncoveredCounterPunish = 0;
+    const afterEnemyCap = applyMove(next, cap);
+    if (afterEnemyCap !== null) {
+      for (const punish of generateLegalMoves(afterEnemyCap, true)) {
+        const punishSq = squareIndex(punish.slice(2, 4));
+        if (punishSq === capSqIdx) continue;
+        const postGain = seeCapture(afterEnemyCap, punish);
+        const newlyUncovered = Math.max(0, postGain - (preExistingBySq.get(punishSq) ?? 0));
+        if (newlyUncovered > uncoveredCounterPunish) {
+          uncoveredCounterPunish = newlyUncovered;
+        }
+      }
+    }
+
+    const effectiveGain = Math.max(0, sameSqGain - uncoveredCounterPunish);
+    if (effectiveGain > maxEnemyGain) {
+      maxEnemyGain = effectiveGain;
+      refutationTargetIdx = capSqIdx;
+      victimPiece = next.board[capSqIdx];
     }
   }
 
@@ -591,19 +689,61 @@ function computeRawMoveSeeLoss(
 
 /**
  * Determine the minimum unavoidable SEE material loss in `position`.
- * Short-circuits immediately to 0 as soon as any safe legal move is found.
+ * Filters out 1-ply spite checks that merely delay an unavoidable fork/loss by one move.
  */
 function minAvoidableSeeLoss(position: Position): number {
   const legal = generateLegalMoves(position, false);
   if (legal.length === 0) return 0;
 
+  const side = position.turn;
+  const enemy = other(side);
+  const enemyKingSymbol = enemy === 'w' ? 'K' : 'k';
   let minLoss = Number.POSITIVE_INFINITY;
+
+  // Pass 1: fast check over non-checking moves (99% of positions short-circuit to 0 immediately)
+  const checkingZeroLossMoves: Position[] = [];
   for (const mv of legal) {
+    const next = applyMove(position, mv);
+    if (next === null) continue;
     const raw = computeRawMoveSeeLoss(position, mv);
     if (raw === null) continue;
-    if (raw.netLoss === 0) return 0;
-    if (raw.netLoss < minLoss) minLoss = raw.netLoss;
+
+    const enemyKingIdx = next.board.indexOf(enemyKingSymbol);
+    const givesCheck = enemyKingIdx >= 0 && attackMap(next.board, side).count[enemyKingIdx] > 0;
+    if (!givesCheck) {
+      if (raw.netLoss === 0) return 0;
+      if (raw.netLoss < minLoss) minLoss = raw.netLoss;
+    } else if (raw.netLoss === 0) {
+      checkingZeroLossMoves.push(next);
+    } else if (raw.netLoss < minLoss) {
+      minLoss = raw.netLoss;
+    }
   }
+
+  // Pass 2: if only a checking move had 0 immediate loss, distinguish real Zwischenschach rescues
+  // (e.g. Rg4+ Kf7 Rd2) from useless spite checks (e.g. h6+ Kh7 leaving both forked Rooks hanging!)
+  for (const checkedPos of checkingZeroLossMoves) {
+    const evasions = generateLegalMoves(checkedPos, false);
+    const quietEvasion = evasions.find((ev) => {
+      const evRaw = computeRawMoveSeeLoss(checkedPos, ev);
+      return evRaw !== null && evRaw.netLoss === 0;
+    });
+    if (quietEvasion === undefined) return 0; // Forced winning check!
+    const afterEvade = applyMove(checkedPos, quietEvasion);
+    if (afterEvade === null) continue;
+
+    // Check if side now has at least one non-checking safe follow-up move
+    for (const follow of generateLegalMoves(afterEvade, false)) {
+      const afterFollow = applyMove(afterEvade, follow);
+      if (afterFollow === null) continue;
+      const eKing = afterFollow.board.indexOf(enemyKingSymbol);
+      if (eKing >= 0 && attackMap(afterFollow.board, side).count[eKing] > 0) continue;
+      const followRaw = computeRawMoveSeeLoss(afterEvade, follow);
+      if (followRaw !== null && followRaw.netLoss === 0) return 0;
+      if (followRaw !== null && followRaw.netLoss < minLoss) minLoss = followRaw.netLoss;
+    }
+  }
+
   return Number.isFinite(minLoss) ? minLoss : 0;
 }
 
