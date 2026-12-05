@@ -54,12 +54,12 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   autoPlayDepth: 10,
 };
 
-/** 2-Phase Brilliant (!!) Move Hunter engine settings: MultiPV 5 deep tactical search. */
+/** Strict Chess.com-calibrated Brilliant (!!) Move Hunter: MultiPV 3 @ Depth 22. */
 export const BRILLIANT_ENGINE_CONFIG = {
-  defaultDepth: 20,
+  defaultDepth: 22,
   autoPlayDepth: 14,
   hashSizeMb: 256,
-  multiPv: 5,
+  multiPv: 3,
 } as const;
 
 /** Compare five engine lines for active, tactically sound attacking play. */

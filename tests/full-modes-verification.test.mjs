@@ -37,11 +37,11 @@ test('VERIFICATION: Mode configurations and parameter integrity', () => {
   assert.equal(DEFAULT_ENGINE_CONFIG.defaultDepth, 15);
   assert.equal(DEFAULT_ENGINE_CONFIG.autoPlayDepth, 10);
 
-  // Brilliant mode defaults (2-Phase MultiPV 5 Sacrifice Hunter)
-  assert.equal(BRILLIANT_ENGINE_CONFIG.defaultDepth, 20);
+  // Brilliant mode defaults (Strict MultiPV 3 @ Depth 22 SEE Sacrifice Engine)
+  assert.equal(BRILLIANT_ENGINE_CONFIG.defaultDepth, 22);
   assert.equal(BRILLIANT_ENGINE_CONFIG.hashSizeMb, 256);
   assert.equal(BRILLIANT_ENGINE_CONFIG.autoPlayDepth, 14);
-  assert.equal(BRILLIANT_ENGINE_CONFIG.multiPv, 5);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.multiPv, 3);
 
   assert.equal(ATTACK_ENGINE_CONFIG.defaultDepth, 18);
   assert.equal(ATTACK_ENGINE_CONFIG.hashSizeMb, 64);

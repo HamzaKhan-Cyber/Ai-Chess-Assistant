@@ -33,22 +33,29 @@ test('the same position produces direct checking pressure in Attack and piece co
   assert.equal(selectMoveForMode(choices, 'normal', queenFen).move, 'h4e1');
 });
 
-test('Brilliant Mode picks a sound direct or counter-sacrifice over a quiet PV1 move', () => {
-  // 1. Direct Greek Gift Bishop Sacrifice (d3h7!! +215) chosen over quiet castling (e1g1 +250)
+test('Brilliant Mode enforces strict Win-Probability, Legal SEE, and zero Phase-1 drift', () => {
   const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
-  const directChoices = [candidate('e1g1', 250, 1), candidate('d3h7', 215, 2)];
-  assert.equal(getStyleMoveFeatures(greekGiftFen, directChoices[1]).isSacrifice, true);
-  assert.equal(selectMoveForMode(directChoices, 'brilliant', greekGiftFen).move, 'd3h7');
 
-  // 2. Ignored-threat Counter-Sacrifice: Nc3 is attacked by d4 pawn; leaving Nc3 en prise with Bc4!! (+190) beats retreating Nb1 (+220)
-  const counterSacFen = 'r1bqkbnr/ppp2ppp/2n5/4p3/3pP3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1';
-  const counterChoices = [candidate('c3b1', 220, 1), candidate('f1c4', 190, 2)];
-  assert.equal(getStyleMoveFeatures(counterSacFen, counterChoices[1]).isSacrifice, true);
-  assert.equal(selectMoveForMode(counterChoices, 'brilliant', counterSacFen).move, 'f1c4');
+  // 1. Nearly-tied sound sacrifice (+145 vs +155, ΔEP = 0.9% <= 1.5%, safe alt W < 78%) -> selects d3h7!!
+  const tiedChoices = [candidate('e1g1', 155, 1), candidate('d3h7', 145, 2)];
+  assert.equal(getStyleMoveFeatures(greekGiftFen, tiedChoices[1]).isSacrifice, true);
+  assert.equal(selectMoveForMode(tiedChoices, 'brilliant', greekGiftFen).move, 'd3h7');
 
-  // 3. Unsound blunder sacrifice (-200) is strictly rejected in favor of PV1
-  const unsoundChoices = [candidate('e1g1', 150, 1), candidate('d3h7', -200, 2)];
-  assert.equal(selectMoveForMode(unsoundChoices, 'brilliant', greekGiftFen).move, 'e1g1');
+  // 2. +250 vs +205 (-45cp / 2.9% EP loss) -> REJECTED! Keeps Stockfish #1 PV1 (e1g1)
+  const wideGapChoices = [candidate('e1g1', 250, 1), candidate('d3h7', 205, 2)];
+  assert.equal(selectMoveForMode(wideGapChoices, 'brilliant', greekGiftFen).move, 'e1g1');
+
+  // 3. Quiet position with no sacrifice -> ZERO Phase-1 drift! Strictly plays PV1 even if PV2 attacks
+  const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  const quietChoices = [candidate('e2e4', 35, 1), candidate('g1f3', 32, 2), candidate('b1c3', 28, 3)];
+  assert.equal(selectMoveForMode(quietChoices, 'brilliant', startFen).move, 'e2e4');
+
+  // 4. Shallow horizon (< depth 10) -> never overrides PV1
+  const shallowChoices = [
+    candidate('e1g1', 155, 1, { depth: 8 }),
+    candidate('d3h7', 150, 2, { depth: 8 }),
+  ];
+  assert.equal(selectMoveForMode(shallowChoices, 'brilliant', greekGiftFen).move, 'e1g1');
 });
 
 test('Black uses its own king/piece safety and attacks White, not hard-coded board zones', () => {

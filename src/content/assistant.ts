@@ -201,13 +201,19 @@ export class ChessAssistant {
 
     let isBrilliant = false;
     if (isBrilliantMode && currentPlacement !== '') {
+      const fullFen = boardService.generateFullFEN(this.playerColor, currentPlacement);
+      const candidates =
+        typeof this.engine.getLastCandidates === 'function'
+          ? this.engine.getLastCandidates()
+          : undefined;
       const tactical = classifyTacticalMove(
-        currentPlacement,
+        fullFen !== '' ? fullFen : currentPlacement,
         move,
         score,
         this.playerColor,
         mate,
-        depth
+        depth,
+        candidates
       );
       isBrilliant = tactical.isBrilliant;
       this.panel.updateStatus(

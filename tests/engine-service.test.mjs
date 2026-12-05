@@ -97,10 +97,10 @@ function createHarness(randomValues = []) {
       autoPlayDepth: 10,
     },
     BRILLIANT_ENGINE_CONFIG: {
-      defaultDepth: 20,
+      defaultDepth: 22,
       autoPlayDepth: 14,
       hashSizeMb: 256,
-      multiPv: 5,
+      multiPv: 3,
     },
     ATTACK_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 10, hashSizeMb: 64, multiPv: 5 },
     DEFENSIVE_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 12, hashSizeMb: 64, multiPv: 5 },
@@ -226,11 +226,11 @@ test('Normal keeps MultiPV 1 while Brilliant Mode runs MultiPV 5 sacrifice hunte
   });
 
   harness.engine.setBrilliantMode(true);
-  // Greek Gift position where PV1 is quiet O-O (+240) and PV2 is Bxh7+!! (+210)
+  // Greek Gift position where PV1 is quiet O-O (+155) and PV2 is nearly-tied Bxh7+!! (+145, EP loss 0.9% <= 1.5%)
   const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
   harness.engine.analyzeQuick(greekGiftFen);
   const brilliantRequest = harness.analyses().at(-1);
-  assert.equal(brilliantRequest.multiPv, 5);
+  assert.equal(brilliantRequest.multiPv, 3);
   assert.equal(brilliantRequest.skillLevel, 20);
   assert.equal(brilliantRequest.depth, 14);
   assert.equal(brilliantRequest.hashSizeMb, 256);
@@ -238,20 +238,20 @@ test('Normal keeps MultiPV 1 while Brilliant Mode runs MultiPV 5 sacrifice hunte
   harness.emit({
     type: 'message',
     requestId: brilliantRequest.requestId,
-    message: 'info depth 14 multipv 1 score cp 240 pv e1g1 d5c4',
+    message: 'info depth 14 multipv 1 score cp 155 pv e1g1 d5c4',
   });
   harness.emit({
     type: 'message',
     requestId: brilliantRequest.requestId,
-    message: 'info depth 14 multipv 2 score cp 210 pv d3h7 g8h7',
+    message: 'info depth 14 multipv 2 score cp 145 pv d3h7 g8h7',
   });
   harness.emit({
     type: 'message',
     requestId: brilliantRequest.requestId,
     message: 'bestmove e1g1',
   });
-  assert.equal(harness.engine.getBestMove(), 'd3h7', 'Brilliant Mode selects sound sacrifice over quiet PV1');
-  assert.equal(harness.engine.getScore(), 210);
+  assert.equal(harness.engine.getBestMove(), 'd3h7', 'Brilliant Mode selects virtually-tied sound sacrifice');
+  assert.equal(harness.engine.getScore(), 145);
 });
 
 test('stale request events cannot update or finish the latest analysis', () => {

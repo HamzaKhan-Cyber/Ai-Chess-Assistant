@@ -79,6 +79,7 @@ export class EngineService {
   private defensiveMode = false;
   private eloRating: number | null = null;
   private candidates = new Map<number, MoveCandidate>();
+  private lastCandidates: MoveCandidate[] = [];
   private lastErrorMessage: string | null = null;
 
   constructor(config: Partial<EngineConfig> = {}) {
@@ -147,6 +148,7 @@ export class EngineService {
     this.currentDepth = 0;
     this.currentMate = null;
     this.candidates.clear();
+    this.lastCandidates = [];
     this.activeRequestId = request.requestId;
     this.latestAnalysis = request;
     this.recoveryAttempted = false;
@@ -287,6 +289,10 @@ export class EngineService {
 
   public getMate(): number | null {
     return this.currentMate;
+  }
+
+  public getLastCandidates(): readonly MoveCandidate[] {
+    return this.lastCandidates;
   }
 
   public subscribe(listener: EngineEventListener): () => void {
@@ -451,6 +457,7 @@ export class EngineService {
     this.latestAnalysis = null;
     this.pendingAnalysis = null;
     this.recoveryAttempted = false;
+    this.lastCandidates = [...this.candidates.values()];
     this.candidates.clear();
 
     if (!selectedMove || !UCI_MOVE_PATTERN.test(selectedMove)) return;
@@ -496,12 +503,13 @@ export class EngineService {
       depth >= previousCandidate.depth
     ) {
       this.candidates.set(multiPv, { move, score, depth, multipv: multiPv, mate, pv });
+      this.lastCandidates = [...this.candidates.values()];
     }
 
     if (this.brilliantMode || this.attackMode || this.defensiveMode) {
-      // A completed five-line cohort gives a stable style choice. PV1 still
-      // provides fast provisional updates while the other lines are searched.
-      if (multiPv !== 1 && multiPv !== 5) return;
+      // A completed MultiPV cohort gives a stable choice; PV1 provides immediate provisional updates.
+      const cohortSize = this.brilliantMode ? BRILLIANT_ENGINE_CONFIG.multiPv : 5;
+      if (multiPv !== 1 && multiPv !== cohortSize) return;
       const selected = selectMoveForMode(
         [...this.candidates.values()],
         this.getAssistantMode(),

@@ -4,8 +4,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
 
-const threatRadarSource = readFileSync(
-  new URL('../src/core/threat-radar.ts', import.meta.url),
+const playStyleSource = readFileSync(
+  new URL('../src/core/play-style.ts', import.meta.url),
   'utf8'
 );
 const brilliantDetectorSource = readFileSync(
@@ -29,6 +29,9 @@ function evaluateCommonJs(source, fileName, requireModule, globals = {}) {
     console,
     Math,
     Number,
+    Map,
+    Set,
+    Array,
     exports: module.exports,
     module,
     require: requireModule,
@@ -37,91 +40,119 @@ function evaluateCommonJs(source, fileName, requireModule, globals = {}) {
   return module.exports;
 }
 
-const threatRadarModule = evaluateCommonJs(
-  threatRadarSource,
-  'threat-radar.ts',
-  () => {
-    throw new Error('threat-radar.ts unexpectedly required another module');
-  }
-);
+const playStyleModule = evaluateCommonJs(playStyleSource, 'play-style.ts', () => {
+  throw new Error('play-style.ts unexpectedly required another module');
+});
 
 const brilliantDetectorModule = evaluateCommonJs(
   brilliantDetectorSource,
   'brilliant-detector.ts',
   (specifier) => {
-    if (specifier === './threat-radar') return threatRadarModule;
+    if (specifier === './play-style') return playStyleModule;
     throw new Error(`Unexpected module request: ${specifier}`);
   }
 );
 
 const { classifyTacticalMove } = brilliantDetectorModule;
 
-test('Greek Gift Bishop Sacrifice is detected as Brilliant (!!) with clean minimal status', () => {
-  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R';
-  const result = classifyTacticalMove(greekGiftFen, 'd3h7', 350, 'w', null, 20);
+test('Greek Gift Bishop Sacrifice (PV1 +320 vs quiet O-O +40) is Brilliant (!!)', () => {
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
+  const candidates = [
+    { move: 'd3h7', score: 320, depth: 16, multipv: 1, mate: null },
+    { move: 'e1g1', score: 40, depth: 16, multipv: 2, mate: null },
+  ];
+  const result = classifyTacticalMove(greekGiftFen, 'd3h7', 320, 'w', null, 16, candidates);
 
   assert.equal(result.isBrilliant, true);
-  assert.equal(result.isDanger, true);
-  assert.equal(result.badge, '💎 !! Brilliant');
-  assert.match(result.description, /Bishop Sacrifice/);
-  assert.equal(result.formattedStatus, '💎 !! Brilliant: d3h7 (+3.5)');
+  assert.equal(result.sacrificeKind, 'direct');
+  assert.equal(result.voluntarySeeLoss, 230); // Bishop (330) - Pawn (100)
+  assert.equal(result.formattedStatus, '💎 !! Brilliant: d3h7 (+3.2)');
 });
 
-test('Knight Sacrifice tearing open defense is detected as Brilliant (!!)', () => {
-  const friedLiverFen = 'r1bqk2r/pppp1ppp/2n5/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R';
-  const result = classifyTacticalMove(friedLiverFen, 'g5f7', 280, 'w', null, 20);
+test('Point 1 Fix: Sacrifice losing 45cp (+250 vs +205) or in an already won (+420) position is NOT !!', () => {
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
 
-  assert.equal(result.isBrilliant, true);
-  assert.equal(result.isDanger, true);
-  assert.equal(result.badge, '💎 !! Brilliant');
-  assert.match(result.description, /Knight Sacrifice/);
+  // Case A: +250 quiet move vs +205 sacrifice (2.9% Expected Points loss > 1.5% limit) -> NOT !!
+  const losingEpCandidates = [
+    { move: 'e1g1', score: 250, depth: 16, multipv: 1, mate: null },
+    { move: 'd3h7', score: 205, depth: 16, multipv: 2, mate: null },
+  ];
+  const badMargin = classifyTacticalMove(greekGiftFen, 'd3h7', 205, 'w', null, 16, losingEpCandidates);
+  assert.equal(badMargin.isBrilliant, false);
+
+  // Case B: Quiet move O-O ALREADY wins easily (+420 cp, W = 82.4% >= 78%) -> NOT !!
+  const alreadyWonCandidates = [
+    { move: 'd3h7', score: 430, depth: 16, multipv: 1, mate: null },
+    { move: 'e1g1', score: 420, depth: 16, multipv: 2, mate: null },
+  ];
+  const alreadyWon = classifyTacticalMove(greekGiftFen, 'd3h7', 430, 'w', null, 16, alreadyWonCandidates);
+  assert.equal(alreadyWon.isBrilliant, false);
 });
 
-test('Ignored threat / Counter-Sacrifice (leaving a Knight en prise to attack) is detected as Brilliant (!!)', () => {
-  // White Knight on c3 is attacked by Black pawn on d4; instead of retreating Nc3, White plays Bc4! (+220)
-  const counterSacFen = 'r1bqkbnr/ppp2ppp/2n5/4p3/3pP3/2N2N2/PPPP1PPP/R1BQKB1R';
-  const result = classifyTacticalMove(counterSacFen, 'f1c4', 220, 'w', null, 20);
+test('Point 4 Fix: Pinned attacker, defended unprofitable capture, and Scholar Mate are NOT false-positive sacrifices', () => {
+  // 1. Pinned pawn on c6 (pinned to Black King on c8 by White Rook on c1) CANNOT legally capture Nd5!
+  const pinnedPawnFen = '2k5/8/2p5/8/8/2N5/8/2R3K1 w - - 0 1';
+  const pinnedRes = classifyTacticalMove(pinnedPawnFen, 'c3d5', 220, 'w', null, 16);
+  assert.equal(pinnedRes.isBrilliant, false);
+  assert.equal(pinnedRes.voluntarySeeLoss, 0);
 
-  assert.equal(result.isBrilliant, true);
-  assert.match(result.description, /Knight Counter-Sacrifice/);
-  assert.equal(result.formattedStatus, '💎 !! Brilliant: f1c4 (+2.2)');
+  // 2. Knight moves to g5 defended by Bc1, attacked ONLY by Black Queen on d8 (Qxg5 loses Queen -> SEE = 0)
+  const defendedByBishopFen = '3q2k1/8/8/8/8/5N2/8/2B3K1 w - - 0 1';
+  const defendedRes = classifyTacticalMove(defendedByBishopFen, 'f3g5', 180, 'w', null, 16);
+  assert.equal(defendedRes.isBrilliant, false);
+  assert.equal(defendedRes.voluntarySeeLoss, 0);
+
+  // 3. Scholar's Mate Qxf7# (Kxf7 is illegal because Bc4 defends f7) -> Mate in 1, NOT a Queen Sacrifice!
+  const scholarFen = 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 1';
+  const scholarRes = classifyTacticalMove(scholarFen, 'h5f7', 100000, 'w', 1, 16);
+  assert.equal(scholarRes.isBrilliant, false);
+  assert.equal(scholarRes.isMate, true);
+  assert.equal(scholarRes.formattedStatus, '💎 Mate in 1: h5f7');
+
+  // 4. Morphy's Opera Game real Queen Sacrifice Qb8+!! Nxb8 Rd8# (Nxb8 legally wins +900!) -> TRUE !!
+  const operaFen = '4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16';
+  const operaRes = classifyTacticalMove(operaFen, 'b3b8', 100000, 'w', 2, 16);
+  assert.equal(operaRes.isBrilliant, true);
+  assert.equal(operaRes.sacrificeKind, 'direct');
+  assert.match(operaRes.description, /Queen Sacrifice/);
+  assert.equal(operaRes.formattedStatus, '💎 !! Brilliant: b3b8 (M2)');
 });
 
-test('Queen Sacrifice is recognized as Brilliant (!!)', () => {
-  const scholarFen = 'r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR';
-  const result = classifyTacticalMove(scholarFen, 'h5f7', 650, 'w', 1, 20);
-
-  assert.equal(result.isBrilliant, true);
-  assert.equal(result.isDanger, true);
-  assert.match(result.description, /Queen Sacrifice/);
-  assert.equal(result.formattedStatus, '💎 !! Brilliant: h5f7 (M1)');
+test('Point 4 Fix: Unavoidable material loss from an existing fork is NOT misclassified as a sacrifice', () => {
+  // Black Knight on d3 forks White Rooks on b2 and f4 with no intermediate checks available; every legal move loses 500
+  const forkedFen = 'k2b4/ppp5/8/8/1P3R2/3n4/1R3P2/6K1 w - - 0 1';
+  const res = classifyTacticalMove(forkedFen, 'f4f5', 120, 'w', null, 16);
+  assert.equal(res.isBrilliant, false);
+  assert.equal(res.voluntarySeeLoss, 0);
 });
 
-test('Forced Checkmate on unattacked square is flagged cleanly without noisy caps', () => {
-  const backRankFen = '6k1/5ppp/8/8/8/8/8/3R2K1';
-  const result = classifyTacticalMove(backRankFen, 'd1d8', 100000, 'w', 1, 20);
+test('Point 4 & 6 Fix: Voluntary Counter-Sacrifice and strict #1-only Exchange Sacrifice are disjoint', () => {
+  // 1. Voluntary Counter-Sacrifice: White could safely retreat Nc3-b1, instead plays Bc4!! leaving Nc3 to dxc3 (+220 SEE)
+  const counterSacFen = 'r1bqkbnr/ppp2ppp/2n5/4p3/3pP3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1';
+  const counterRes = classifyTacticalMove(counterSacFen, 'f1c4', 180, 'w', null, 16);
+  assert.equal(counterRes.isBrilliant, true);
+  assert.equal(counterRes.sacrificeKind, 'counter');
+  assert.equal(counterRes.voluntarySeeLoss, 220);
 
-  assert.equal(result.isBrilliant, false);
-  assert.equal(result.isDanger, true);
-  assert.equal(result.isMate, true);
-  assert.equal(result.badge, '💎 Mate');
-  assert.equal(result.formattedStatus, '💎 Mate in 1: d1d8');
+  // 2. Exchange Sacrifice (Rook=500 captures Knight=320 defended by pawn -> voluntarySeeLoss = 180):
+  // Accepted when #1 best move (0 EP loss), rejected if 1.2% EP worse than PV1!
+  const exchangeFen = '6k1/5ppp/4p3/3n4/8/8/5PPP/3R2K1 w - - 0 1';
+  const exBest = classifyTacticalMove(exchangeFen, 'd1d5', 160, 'w', null, 16, [
+    { move: 'd1d5', score: 160, depth: 16, multipv: 1, mate: null },
+    { move: 'g1f1', score: 30, depth: 16, multipv: 2, mate: null },
+  ]);
+  assert.equal(exBest.isBrilliant, true);
+  assert.equal(exBest.sacrificeKind, 'exchange');
+
+  const exSuboptimal = classifyTacticalMove(exchangeFen, 'd1d5', 140, 'w', null, 16, [
+    { move: 'g1f1', score: 155, depth: 16, multipv: 1, mate: null },
+    { move: 'd1d5', score: 140, depth: 16, multipv: 2, mate: null },
+  ]);
+  assert.equal(exSuboptimal.isBrilliant, false);
 });
 
-test('Normal quiet moves from starting position are NOT flagged as brilliant and stay quiet', () => {
-  const startFen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-  const result = classifyTacticalMove(startFen, 'e2e4', 35, 'w', null, 20);
-
-  assert.equal(result.isBrilliant, false);
-  assert.equal(result.isDanger, false);
-  assert.equal(result.isMate, false);
-  assert.equal(result.badge, '💎 Brilliant');
-  assert.equal(result.formattedStatus, '💎 Move: e2e4 (+0.3)');
-});
-
-test('Piece blunders into enemy fire with negative evaluation are NOT brilliant', () => {
-  const fen = 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R';
-  const result = classifyTacticalMove(fen, 'f3e5', -400, 'w', null, 20);
-
-  assert.equal(result.isBrilliant, false);
+test('Point 5 Fix: Shallow horizon (< depth 10) never triggers premature !! labels', () => {
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
+  const shallow = classifyTacticalMove(greekGiftFen, 'd3h7', 320, 'w', null, 6);
+  assert.equal(shallow.isBrilliant, false);
 });

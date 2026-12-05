@@ -1,7 +1,10 @@
 /**
- * Board-aware play styles. Stockfish supplies legal, searched MultiPV lines;
- * these policies rank only fresh, near-best lines, never manufacture moves.
- * Local pressure/safety metrics are heuristics, not a replacement for search.
+ * Board-aware play styles & mathematically calibrated Brilliant (!!) engine.
+ *
+ * - Uses calibrated logistic Win-Probability / Expected Points W(cp) instead of fixed cp margins.
+ * - Uses full legal move generation + recursive X-ray Static Exchange Evaluation (SEE)
+ *   plus pre-move avoidable-loss baseline to verify true voluntary sacrifices.
+ * - Never bleeds evaluation on quiet turns ("Phase 1 drift" eliminated: falls back to PV1).
  */
 import type { AssistantMode, PlayerColor } from '@/types';
 
@@ -16,12 +19,41 @@ export interface MoveCandidate {
   pv?: readonly string[];
 }
 
+export type SacrificeKind = 'none' | 'direct' | 'counter' | 'exchange';
+
+export interface SacrificeAnalysis {
+  isSacrifice: boolean;
+  kind: SacrificeKind;
+  voluntarySeeLoss: number;
+  netSeeLoss: number;
+  baselineMinLoss: number;
+  sacrificedPieceName: string | null;
+}
+
 export const ATTACK_MAX_LOSS_CP = 80;
 export const DEFENSIVE_MAX_LOSS_CP = 35;
-export const BRILLIANT_MAX_LOSS_CP = 65;
-export const BRILLIANT_SETUP_MAX_LOSS_CP = 40;
+
+/** Maximum Expected Points (0..1) loss vs PV1 to still count as Best / Near-Best for !! */
+export const BRILLIANT_MAX_EP_LOSS = 0.015;
+/** Stricter Expected Points loss cap for Exchange Sacrifices (must essentially be #1 move) */
+export const BRILLIANT_EXCHANGE_MAX_EP_LOSS = 0.006;
+/** If a safe non-sacrificial move already reaches >= 78% Expected Points (~+345 cp), position is already won */
+export const BRILLIANT_ALREADY_WINNING_EP = 0.78;
+/** Minimum search depth required before overriding PV1 with an alternative MultiPV sacrifice */
+export const BRILLIANT_MIN_OVERRIDE_DEPTH = 10;
+
+const WIN_PROB_K = 0.00368208;
 const MOVE_PATTERN = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const VALUES: Record<string, number> = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20_000 };
+const PIECE_NAMES: Record<string, string> = {
+  P: 'Pawn',
+  N: 'Knight',
+  B: 'Bishop',
+  R: 'Rook',
+  Q: 'Queen',
+  K: 'King',
+};
+
 type Board = (string | null)[];
 interface Position {
   board: Board;
@@ -53,9 +85,67 @@ export interface StyleMoveFeatures {
   replyMaterialLoss: number;
   replyExposure: number;
   isSacrifice?: boolean;
+  sacrificeKind?: SacrificeKind;
+  voluntarySeeLoss?: number;
 }
 
-/** Select from evaluated alternatives without changing Normal or Elo. */
+/**
+ * Convert centipawns / mate into Expected Points (Win Probability in [0, 1])
+ * using the standard Stockfish/Lichess/Chess.com calibrated logistic curve.
+ */
+export function expectedPoints(score: number, mate?: number | null): number {
+  if (mate !== null && mate !== undefined && Number.isFinite(mate) && mate !== 0) {
+    return mate > 0 ? 1 : 0;
+  }
+  if (!Number.isFinite(score)) return 0.5;
+  const clamped = Math.max(-4000, Math.min(4000, score));
+  return 1 / (1 + Math.exp(-WIN_PROB_K * clamped));
+}
+
+/**
+ * Evaluate whether a candidate passes all strict Chess.com-style Brilliant (!!) gates:
+ * 1. Genuine voluntary SEE material sacrifice (direct, counter, or exchange).
+ * 2. Near-zero Expected Points loss vs PV1 (<= 1.5% for piece/queen sac, <= 0.6% for exchange sac).
+ * 3. Sound post-move evaluation (Expected Points >= 52%, or forced winning mate).
+ * 4. Position was NOT already completely won via a routine safe move (W(safeAlt) < 78%).
+ */
+export function isBrilliantCandidate(
+  sacrifice: SacrificeAnalysis,
+  candidateScore: number,
+  candidateMate: number | null | undefined,
+  bestScore: number,
+  bestMate: number | null | undefined,
+  bestSafeAlternativeEp: number | null = null
+): boolean {
+  if (!sacrifice.isSacrifice || sacrifice.kind === 'none') return false;
+
+  const candEp = expectedPoints(candidateScore, candidateMate);
+  const bestEp = expectedPoints(bestScore, bestMate);
+  const epLoss = Math.max(0, bestEp - candEp);
+
+  const maxAllowedEpLoss =
+    sacrifice.kind === 'exchange' ? BRILLIANT_EXCHANGE_MAX_EP_LOSS : BRILLIANT_MAX_EP_LOSS;
+  if (epLoss > maxAllowedEpLoss) return false;
+
+  const isWinningMate = candidateMate !== null && candidateMate !== undefined && candidateMate > 0;
+  const minRequiredEp = sacrifice.kind === 'exchange' ? 0.55 : 0.52;
+  if (!isWinningMate && candEp < minRequiredEp) return false;
+
+  // Do not award !! if a quiet non-sacrificial move already wins effortlessly
+  if (bestSafeAlternativeEp !== null && bestSafeAlternativeEp >= BRILLIANT_ALREADY_WINNING_EP) {
+    return false;
+  }
+
+  // Single-move fallback when no safe alternative score is available:
+  // reject showboat sacrifices in +6.00 crushed positions unless it's a forced mate
+  if (bestSafeAlternativeEp === null && !isWinningMate && candidateScore >= 600) {
+    return false;
+  }
+
+  return true;
+}
+
+/** Select from evaluated alternatives without sacrificing evaluation on quiet turns. */
 export function selectMoveForMode(
   candidates: readonly MoveCandidate[],
   mode: AssistantMode,
@@ -72,90 +162,105 @@ export function selectMoveForMode(
 
   const position = fen !== undefined ? parsePosition(fen) : null;
 
-  // Finish a proven mate; in Brilliant mode, prefer a sacrificial mate if equally fast (+1 ply).
+  // Proven winning mates: always finish the mate; in Brilliant mode, only prefer a
+  // sacrificial mate when it achieves the EXACT same fastest mate distance!
   const wins = fresh.filter((c) => c.mate !== null && c.mate !== undefined && c.mate > 0);
   if (wins.length > 0) {
     const sortedWins = [...wins].sort((a, b) => a.mate! - b.mate! || b.depth - a.depth);
-    if (mode === 'brilliant' && position !== null) {
+    if (mode === 'brilliant' && position !== null && best.depth >= BRILLIANT_MIN_OVERRIDE_DEPTH) {
       const fastest = sortedWins[0].mate!;
+      const baselineLoss = minAvoidableSeeLoss(position);
       const sacMate = sortedWins.find(
-        (c) => c.mate! <= fastest + 1 && inspectMove(position, c)?.isSacrifice === true
+        (c) =>
+          c.mate! === fastest &&
+          analyzePositionSacrifice(position, c.move, baselineLoss).isSacrifice
       );
       if (sacMate !== undefined) return sacMate;
     }
     return sortedWins[0];
   }
+
   const nonMates = fresh.filter((c) => c.mate === null || c.mate === undefined);
   if (nonMates.length === 0) {
     // All searched choices lose by mate: prolong resistance rather than rushing it.
     return [...fresh].sort((a, b) => Math.abs(b.mate!) - Math.abs(a.mate!))[0];
   }
   if (position === null) return best;
+
+  // Brilliant Mode: ZERO Phase-1 suboptimal drift.
+  // Only select an alternative over PV1 if depth >= 10 AND it passes strict SEE + Win-Prob !! gates.
+  if (mode === 'brilliant') {
+    if (best.depth < BRILLIANT_MIN_OVERRIDE_DEPTH) return best;
+
+    const baselineLoss = minAvoidableSeeLoss(position);
+    const analyzed = nonMates.map((candidate) => ({
+      candidate,
+      sac: analyzePositionSacrifice(position, candidate.move, baselineLoss),
+    }));
+
+    const nonSacCandidates = analyzed.filter((item) => !item.sac.isSacrifice);
+    const bestSafeEp =
+      nonSacCandidates.length > 0
+        ? Math.max(...nonSacCandidates.map((item) => expectedPoints(item.candidate.score, item.candidate.mate)))
+        : null;
+
+    const validBrilliants = analyzed.filter((item) =>
+      isBrilliantCandidate(
+        item.sac,
+        item.candidate.score,
+        item.candidate.mate,
+        best.score,
+        best.mate,
+        bestSafeEp
+      )
+    );
+
+    if (validBrilliants.length === 0) {
+      // No genuine !! sacrifice exists -> play Stockfish #1 move (PV1) with 0.00 eval bleed!
+      return best;
+    }
+
+    validBrilliants.sort(
+      (a, b) =>
+        expectedPoints(b.candidate.score, b.candidate.mate) -
+          expectedPoints(a.candidate.score, a.candidate.mate) ||
+        b.sac.voluntarySeeLoss - a.sac.voluntarySeeLoss ||
+        a.candidate.multipv - b.candidate.multipv
+    );
+    return validBrilliants[0].candidate;
+  }
+
   const baseline = inspectPosition(position.board, position.turn);
-  const limit =
-    mode === 'attack'
-      ? ATTACK_MAX_LOSS_CP
-      : mode === 'brilliant'
-        ? BRILLIANT_MAX_LOSS_CP
-        : DEFENSIVE_MAX_LOSS_CP;
+  const limit = mode === 'attack' ? ATTACK_MAX_LOSS_CP : DEFENSIVE_MAX_LOSS_CP;
   const bestNonMate = nonMates.reduce((a, b) => (a.score >= b.score ? a : b));
   const reference = best.mate === null || best.mate === undefined ? best : bestNonMate;
   let selected = reference;
   let bestStyleScore = Number.NEGATIVE_INFINITY;
 
   for (const candidate of nonMates) {
-    const loss = reference.score - candidate.score;
-    if (loss > limit) continue;
+    if (reference.score - candidate.score > limit) continue;
     // Do not throw away a winning position, or turn an equal one into a clear loss.
     if (reference.score >= 100 && candidate.score < 50) continue;
     if (reference.score >= 0 && candidate.score < -20) continue;
     const features = inspectMove(position, candidate);
     if (features === null) continue;
-
-    let styleScore: number;
-    if (mode === 'brilliant') {
-      const isSoundSacrifice = features.isSacrifice === true && candidate.score >= 80;
-      if (!isSoundSacrifice && loss > BRILLIANT_SETUP_MAX_LOSS_CP) continue;
-      if (isSoundSacrifice) {
-        // Phase 2 (Strike): Sound Brilliant (!!) sacrifice always takes priority over quiet moves
-        styleScore =
-          10_000 +
-          (features.givesCheck ? 250 : 0) +
-          features.enemyKingPressure * 20 +
-          candidate.score * 0.5;
-      } else {
-        // Phase 1 (Setup): Keep pieces alive (avoid dry trades) & build king-zone tactical tension
-        const dryTradePenalty = features.captureValue >= 300 ? 25 : 0;
-        styleScore =
-          (features.givesCheck ? 140 : 0) +
-          features.enemyKingPressure * 22 +
-          (features.enemyExposure - baseline.enemyExposure) * 0.75 +
-          (features.activity - baseline.activity) * 1.8 +
-          features.development * 35 -
-          dryTradePenalty -
-          features.ownExposure * 0.06 +
-          candidate.score * 0.2;
-      }
-    } else if (mode === 'attack') {
-      styleScore =
-        (features.givesCheck ? 200 : 0) +
-        features.enemyKingPressure * 16 +
-        (features.enemyExposure - baseline.enemyExposure) * 0.55 +
-        features.captureValue * 0.18 +
-        (features.activity - baseline.activity) * 1.5 +
-        features.development * 30 -
-        features.ownExposure * 0.08 +
-        candidate.score * 0.1;
-    } else {
-      styleScore =
-        (baseline.ownExposure - features.ownExposure) * 3 +
-        (baseline.ownKingDanger - features.ownKingDanger) * 20 +
-        (features.ownCoverage - baseline.ownCoverage) * 0.1 +
-        (features.shelter - baseline.shelter) * 15 -
-        features.replyMaterialLoss * 3 -
-        features.replyExposure * 0.5 +
-        candidate.score * 0.15;
-    }
+    const styleScore =
+      mode === 'attack'
+        ? (features.givesCheck ? 200 : 0) +
+          features.enemyKingPressure * 16 +
+          (features.enemyExposure - baseline.enemyExposure) * 0.55 +
+          features.captureValue * 0.18 +
+          (features.activity - baseline.activity) * 1.5 +
+          features.development * 30 -
+          features.ownExposure * 0.08 +
+          candidate.score * 0.1
+        : (baseline.ownExposure - features.ownExposure) * 3 +
+          (baseline.ownKingDanger - features.ownKingDanger) * 20 +
+          (features.ownCoverage - baseline.ownCoverage) * 0.1 +
+          (features.shelter - baseline.shelter) * 15 -
+          features.replyMaterialLoss * 3 -
+          features.replyExposure * 0.5 +
+          candidate.score * 0.15;
     if (
       styleScore > bestStyleScore ||
       (styleScore === bestStyleScore && candidate.multipv < selected.multipv)
@@ -165,6 +270,31 @@ export function selectMoveForMode(
     }
   }
   return selected;
+}
+
+/** Public pure SEE sacrifice analyzer for UI classification & unit testing. */
+export function analyzeBrilliantSacrifice(
+  fen: string,
+  move: string,
+  playerColor?: PlayerColor
+): SacrificeAnalysis {
+  const normalizedFen =
+    fen.trim().includes(' ')
+      ? fen
+      : `${fen.trim()} ${playerColor ?? 'w'} - - 0 1`;
+  const position = parsePosition(normalizedFen);
+  if (position === null) {
+    return {
+      isSacrifice: false,
+      kind: 'none',
+      voluntarySeeLoss: 0,
+      netSeeLoss: 0,
+      baselineMinLoss: 0,
+      sacrificedPieceName: null,
+    };
+  }
+  const baselineLoss = minAvoidableSeeLoss(position);
+  return analyzePositionSacrifice(position, move, baselineLoss);
 }
 
 /** Exposed for regression tests and inspection; no DOM/global state is involved. */
@@ -193,8 +323,7 @@ function trustworthyCandidates(candidates: readonly MoveCandidate[]): MoveCandid
   const depth = Math.max(...valid.map((c) => c.depth));
   if (best.depth < depth) return [best];
   const byMove = new Map<string, MoveCandidate>([[best.move, best]]);
-  // Match the PV1 horizon exactly: do not compare an older shallow attack with
-  // a newer, deeper defensive evaluation while a MultiPV iteration is in flight.
+  // Match the PV1 horizon exactly: never compare shallow vs deeper evaluations.
   for (const c of valid.filter(
     (candidate) => candidate.multipv !== 1 && candidate.depth === best.depth
   )) {
@@ -233,6 +362,11 @@ function parsePosition(fen: string): Position | null {
 
 function squareIndex(square: string): number {
   return (8 - Number(square[1])) * 8 + square.charCodeAt(0) - 97;
+}
+function indexToSquare(index: number): string {
+  const file = String.fromCharCode(97 + (index % 8));
+  const rank = 8 - Math.floor(index / 8);
+  return `${file}${rank}`;
 }
 function colorOf(piece: string): PlayerColor {
   return piece === piece.toUpperCase() ? 'w' : 'b';
@@ -317,6 +451,216 @@ function applyMove(position: Position, move: string): Position | null {
     board,
     turn: other(position.turn),
     ep: kind === 'P' && Math.abs(toRow - fromRow) === 2 ? (from + to) / 2 : -1,
+  };
+}
+
+/** Generate all strictly legal moves for position.turn (respects pins, checks, ep, promotions). */
+function generateLegalMoves(position: Position, capturesOnly: boolean = false): string[] {
+  const moves: string[] = [];
+  const turn = position.turn;
+  const direction = turn === 'w' ? -1 : 1;
+  const promoRank = turn === 'w' ? 0 : 7;
+  const startRank = turn === 'w' ? 6 : 1;
+
+  for (let from = 0; from < 64; from++) {
+    const piece = position.board[from];
+    if (piece === null || colorOf(piece) !== turn) continue;
+    const fromSq = indexToSquare(from);
+    const kind = piece.toUpperCase();
+    const row = Math.floor(from / 8);
+
+    if (kind === 'P') {
+      // Captures (including en passant)
+      for (const target of attackTargets(position.board, from)) {
+        const occ = position.board[target];
+        const isEp = occ === null && target === position.ep;
+        const isCap = occ !== null && colorOf(occ) !== turn && occ.toUpperCase() !== 'K';
+        if (!isCap && !isEp) continue;
+        const toSq = indexToSquare(target);
+        const tRow = Math.floor(target / 8);
+        if (tRow === promoRank) {
+          if (applyMove(position, `${fromSq}${toSq}q`) !== null) moves.push(`${fromSq}${toSq}q`);
+        } else if (applyMove(position, `${fromSq}${toSq}`) !== null) {
+          moves.push(`${fromSq}${toSq}`);
+        }
+      }
+      if (!capturesOnly) {
+        const oneStep = from + direction * 8;
+        if (oneStep >= 0 && oneStep < 64 && position.board[oneStep] === null) {
+          const toSq = indexToSquare(oneStep);
+          if (Math.floor(oneStep / 8) === promoRank) {
+            if (applyMove(position, `${fromSq}${toSq}q`) !== null) moves.push(`${fromSq}${toSq}q`);
+          } else {
+            if (applyMove(position, `${fromSq}${toSq}`) !== null) moves.push(`${fromSq}${toSq}`);
+            const twoStep = from + direction * 16;
+            if (row === startRank && position.board[twoStep] === null) {
+              const twoSq = indexToSquare(twoStep);
+              if (applyMove(position, `${fromSq}${twoSq}`) !== null) moves.push(`${fromSq}${twoSq}`);
+            }
+          }
+        }
+      }
+    } else {
+      for (const target of attackTargets(position.board, from)) {
+        const occ = position.board[target];
+        if (occ !== null && (colorOf(occ) === turn || occ.toUpperCase() === 'K')) continue;
+        if (capturesOnly && occ === null) continue;
+        const mv = `${fromSq}${indexToSquare(target)}`;
+        if (applyMove(position, mv) !== null) moves.push(mv);
+      }
+    }
+  }
+  return moves;
+}
+
+/**
+ * Recursive Legal Static Exchange Evaluation (SEE) with X-ray unblocking & stand-pat minimax.
+ * Evaluates the net material outcome of executing `captureMove` onto its destination square.
+ */
+function seeCapture(position: Position, captureMove: string): number {
+  const next = applyMove(position, captureMove);
+  if (next === null) return 0;
+
+  const side = position.turn;
+  const enemy = other(side);
+  const enemyLost = material(position.board, enemy) - material(next.board, enemy);
+  const ownPromoGain = Math.max(0, material(next.board, side) - material(position.board, side));
+  const immediateGain = enemyLost + ownPromoGain;
+
+  const targetSq = captureMove.slice(2, 4);
+  const targetIdx = squareIndex(targetSq);
+
+  // Find all strictly legal recaptures onto targetSq (X-rays behind moved piece are now unblocked!)
+  const legalRecaptures: { move: string; attackerValue: number }[] = [];
+  for (let from = 0; from < 64; from++) {
+    const p = next.board[from];
+    if (p === null || colorOf(p) !== enemy) continue;
+    if (!attackTargets(next.board, from).includes(targetIdx)) continue;
+    const fromSq = indexToSquare(from);
+    const isPromo = p.toUpperCase() === 'P' && (targetIdx < 8 || targetIdx >= 56);
+    const candidateRecap = isPromo ? `${fromSq}${targetSq}q` : `${fromSq}${targetSq}`;
+    if (applyMove(next, candidateRecap) !== null) {
+      legalRecaptures.push({ move: candidateRecap, attackerValue: valueOf(p) });
+    }
+  }
+
+  if (legalRecaptures.length === 0) return immediateGain;
+
+  // Least-Valuable Legal Attacker (LVA) continues the exchange on targetSq
+  legalRecaptures.sort((a, b) => a.attackerValue - b.attackerValue);
+  const replySee = Math.max(0, seeCapture(next, legalRecaptures[0].move));
+  return immediateGain - replySee;
+}
+
+/** Compute the net SEE material loss offered by playing `move` from `position`. */
+function computeRawMoveSeeLoss(
+  position: Position,
+  move: string
+): { netLoss: number; refutationTargetIdx: number; victimPiece: string | null } | null {
+  const next = applyMove(position, move);
+  if (next === null) return null;
+
+  const side = position.turn;
+  const enemy = other(side);
+  const immediateGain =
+    material(position.board, enemy) -
+    material(next.board, enemy) +
+    Math.max(0, material(next.board, side) - material(position.board, side));
+
+  const enemyCaptures = generateLegalMoves(next, true);
+  let maxEnemyGain = 0;
+  let refutationTargetIdx = -1;
+  let victimPiece: string | null = null;
+
+  for (const cap of enemyCaptures) {
+    const gain = seeCapture(next, cap);
+    if (gain > maxEnemyGain) {
+      maxEnemyGain = gain;
+      const sqIdx = squareIndex(cap.slice(2, 4));
+      refutationTargetIdx = sqIdx;
+      victimPiece = next.board[sqIdx];
+    }
+  }
+
+  return {
+    netLoss: Math.max(0, maxEnemyGain - immediateGain),
+    refutationTargetIdx,
+    victimPiece,
+  };
+}
+
+/**
+ * Determine the minimum unavoidable SEE material loss in `position`.
+ * Short-circuits immediately to 0 as soon as any safe legal move is found.
+ */
+function minAvoidableSeeLoss(position: Position): number {
+  const legal = generateLegalMoves(position, false);
+  if (legal.length === 0) return 0;
+
+  let minLoss = Number.POSITIVE_INFINITY;
+  for (const mv of legal) {
+    const raw = computeRawMoveSeeLoss(position, mv);
+    if (raw === null) continue;
+    if (raw.netLoss === 0) return 0;
+    if (raw.netLoss < minLoss) minLoss = raw.netLoss;
+  }
+  return Number.isFinite(minLoss) ? minLoss : 0;
+}
+
+/**
+ * Classify a move's voluntary SEE sacrifice into mutually exclusive categories:
+ * - 'none'     (< 165 cp voluntary net SEE loss)
+ * - 'exchange' (165..219 cp — e.g. Rook for Knight/Bishop)
+ * - 'direct'   (>= 220 cp where opponent's best SEE capture is on the moved destination square)
+ * - 'counter'  (>= 220 cp where opponent's best SEE capture takes another friendly piece left en prise)
+ */
+function analyzePositionSacrifice(
+  position: Position,
+  move: string,
+  baselineMinLoss: number
+): SacrificeAnalysis {
+  const raw = computeRawMoveSeeLoss(position, move);
+  if (raw === null) {
+    return {
+      isSacrifice: false,
+      kind: 'none',
+      voluntarySeeLoss: 0,
+      netSeeLoss: 0,
+      baselineMinLoss,
+      sacrificedPieceName: null,
+    };
+  }
+
+  const voluntarySeeLoss = Math.max(0, raw.netLoss - baselineMinLoss);
+  if (voluntarySeeLoss < 165) {
+    return {
+      isSacrifice: false,
+      kind: 'none',
+      voluntarySeeLoss,
+      netSeeLoss: raw.netLoss,
+      baselineMinLoss,
+      sacrificedPieceName: null,
+    };
+  }
+
+  const toIdx = squareIndex(move.slice(2, 4));
+  const pieceUpper = raw.victimPiece !== null ? raw.victimPiece.toUpperCase() : null;
+  const sacrificedPieceName = pieceUpper !== null ? (PIECE_NAMES[pieceUpper] ?? 'Piece') : 'Piece';
+
+  const kind: SacrificeKind =
+    voluntarySeeLoss < 220
+      ? 'exchange'
+      : raw.refutationTargetIdx === toIdx
+        ? 'direct'
+        : 'counter';
+
+  return {
+    isSacrifice: true,
+    kind,
+    voluntarySeeLoss,
+    netSeeLoss: raw.netLoss,
+    baselineMinLoss,
+    sacrificedPieceName,
   };
 }
 
@@ -459,43 +803,19 @@ function inspectMove(position: Position, candidate: MoveCandidate): StyleMoveFea
   result.captureValue =
     material(position.board, other(position.turn)) - material(next.board, other(position.turn));
   const from = squareIndex(candidate.move.slice(0, 2));
-  const to = squareIndex(candidate.move.slice(2, 4));
   const piece = position.board[from]!;
-  const movingVal = valueOf(piece);
   if (
     'NB'.includes(piece.toUpperCase()) &&
     Math.floor(from / 8) === (position.turn === 'w' ? 7 : 0)
   )
     result.development = 1;
 
-  // Detect sound sacrifice (direct material/exchange offer or leaving own piece en prise)
-  const ownNext = attackMap(next.board, position.turn);
-  const enemyNext = attackMap(next.board, other(position.turn));
-  let isSacrifice = false;
-  if (movingVal >= 320 && movingVal < 20_000 && enemyNext.count[to] > 0) {
-    if (
-      (result.captureValue === 0 && (ownNext.count[to] === 0 || enemyNext.cheapest[to] < movingVal)) ||
-      movingVal - result.captureValue >= 180
-    ) {
-      isSacrifice = true;
-    }
-  }
-  if (!isSacrifice) {
-    for (let sq = 0; sq < 64; sq++) {
-      if (sq === to) continue;
-      const p = next.board[sq];
-      if (p === null || colorOf(p) !== position.turn) continue;
-      const val = valueOf(p);
-      if (val < 320 || val >= 20_000 || result.captureValue >= val - 50) continue;
-      if (enemyNext.count[sq] > 0 && (ownNext.count[sq] === 0 || enemyNext.cheapest[sq] < val)) {
-        isSacrifice = true;
-        break;
-      }
-    }
-  }
-  result.isSacrifice = isSacrifice;
+  const sac = analyzePositionSacrifice(position, candidate.move, minAvoidableSeeLoss(position));
+  result.isSacrifice = sac.isSacrifice;
+  result.sacrificeKind = sac.kind;
+  result.voluntarySeeLoss = sac.voluntarySeeLoss;
 
-  // Consider the engine's strongest immediate reply, not just the pretty root move.
+  // Consider the engine's strongest immediate reply for Defensive exposure scoring.
   if (candidate.pv?.[0] === candidate.move && candidate.pv.length > 1) {
     const reply = applyMove(next, candidate.pv[1]);
     if (reply !== null) {
@@ -509,7 +829,7 @@ function inspectMove(position: Position, candidate: MoveCandidate): StyleMoveFea
   return result;
 }
 
-/** New styles execute promptly. Only the retained Elo simulation adds pacing. */
+/** Style modes execute promptly. Only Elo simulation adds pacing. */
 export function getAutoPlayDelayMs(
   mode: AssistantMode,
   random: RandomSource = Math.random
