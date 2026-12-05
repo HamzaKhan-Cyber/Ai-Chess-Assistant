@@ -16,7 +16,7 @@ function createHarness() {
   const nodes = new Map();
   const events = [];
   for (const id of [
-    'power-btn',
+    'brilliant-btn',
     'attack-btn',
     'defensive-btn',
     'elo-btn',
@@ -60,7 +60,7 @@ function createHarness() {
     },
   });
   const component = new module.exports.PanelComponent({
-    onPowerModeToggle: (active) => events.push(['power', active]),
+    onBrilliantModeToggle: (active) => events.push(['brilliant', active]),
     onAttackModeToggle: (active) => events.push(['attack', active]),
     onDefensiveModeToggle: (active) => events.push(['defensive', active]),
     onEloChange: (rating) => events.push(['elo', rating]),
@@ -78,23 +78,27 @@ function createHarness() {
       nodes.get('#ca-' + mode + '-btn').listeners.get('click')();
     },
     activeModes() {
-      return ['power', 'attack', 'defensive', 'elo'].filter((mode) =>
+      return ['brilliant', 'attack', 'defensive', 'elo'].filter((mode) =>
         nodes.get('#ca-' + mode + '-btn').classList.contains('active')
       );
     },
   };
 }
 
-test('panel exposes Attack/Defensive and contains no Human/Gambit controls', () => {
+test('panel exposes Brilliant/Attack/Defensive and contains no 10K Power or Human/Gambit controls', () => {
   const harness = createHarness();
+  assert.match(harness.panel.innerHTML, /id="ca-brilliant-btn"/);
   assert.match(harness.panel.innerHTML, /id="ca-attack-btn"/);
   assert.match(harness.panel.innerHTML, /id="ca-defensive-btn"/);
-  assert.doesNotMatch(harness.panel.innerHTML, /Human|Gambit|ca-human-btn|ca-gambling-btn/);
+  assert.doesNotMatch(
+    harness.panel.innerHTML,
+    /10K Power|ca-power-btn|Human|Gambit|ca-human-btn|ca-gambling-btn/
+  );
 });
 
 test('UI switches analysis modes exclusively and toggles the active style back to Normal', () => {
   const harness = createHarness();
-  for (const mode of ['power', 'attack', 'defensive', 'elo', 'attack']) {
+  for (const mode of ['brilliant', 'attack', 'defensive', 'elo', 'attack']) {
     harness.click(mode);
     assert.deepEqual(harness.activeModes(), [mode]);
   }

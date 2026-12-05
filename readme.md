@@ -147,7 +147,7 @@ After running `npm run build`, a **`dist/`** folder will be generated inside the
 | **⚔️ Attack** | MultiPV attacking play style that prioritizes active threats, checks, captures, and direct pressure on the opponent's king. |
 | **🛡️ Defensive** | MultiPV defensive play style that prioritizes king safety, protecting attacked/hanging pieces, and solid positional structures. |
 | **Ghost ON / OFF** | **Default ON at startup.** Stealth mode that hides bright board highlights and arrows, showing subtle minimal dots instead. Press **`Ctrl + Shift + H`** anytime for **Panic Hide** (instantly hides or restores the whole UI). |
-| **⚡ 10K Power** | Maximum engine power mode (Depth 22, 256MB Hash, Auto Depth 15) with Brilliant (`!!`) tactical sacrifice detection. |
+| **💎 Brilliant** | 2-Phase MultiPV 5 Brilliant (`!!`) Move Hunter (Depth 20, 256MB Hash): avoids dry trades to build tactical tension in quiet positions, and automatically selects sound piece, exchange, or counter-sacrifices (`!!`) whenever available. |
 | **🎯 Elo (800–3000)** | Authentic human-like Elo rating mode (`1000`, `1500`, `2000`, `2500`, `MAX`) combining native Stockfish `Skill Level (0–20)` + MultiPV probabilistic selection and natural thinking pacing to lower ban risk. |
 | **Arrow ON / OFF** | **Default OFF.** Toggles the visual SVG move arrow overlay on the chess board (turning Arrow ON automatically turns Ghost OFF). |
 | **Switch** | Switches analysis perspective between White (`♔`) and Black (`♚`). |

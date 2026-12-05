@@ -5,7 +5,7 @@
 import { selectMoveForMode } from '@/core/play-style';
 import type { MoveCandidate } from '@/core/play-style';
 import { getEloConfig, selectEloMove } from '@/core/skill-level';
-import { ATTACK_ENGINE_CONFIG, DEFAULT_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG, POWER_ENGINE_CONFIG } from '@/types';
+import { ATTACK_ENGINE_CONFIG, BRILLIANT_ENGINE_CONFIG, DEFAULT_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG } from '@/types';
 import type {
   AssistantMode,
   Depth,
@@ -74,7 +74,7 @@ export class EngineService {
   private currentScore: Score | null = null;
   private currentDepth: Depth = 0;
   private currentMate: number | null = null;
-  private powerMode = false;
+  private brilliantMode = false;
   private attackMode = false;
   private defensiveMode = false;
   private eloRating: number | null = null;
@@ -136,9 +136,7 @@ export class EngineService {
       requestId: ++this.requestSequence,
       fen,
       depth: depth ?? this.getAnalysisDepth(),
-      hashSizeMb: this.powerMode
-        ? POWER_ENGINE_CONFIG.hashSizeMb
-        : styleConfig?.hashSizeMb ?? 16,
+      hashSizeMb: styleConfig?.hashSizeMb ?? 16,
       multiPv: this.eloRating !== null ? 5 : styleConfig?.multiPv ?? 1,
       skillLevel: this.eloRating !== null ? getEloConfig(this.eloRating).skillLevel : 20,
     };
@@ -172,18 +170,18 @@ export class EngineService {
     this.analyze(fen, this.getAutoPlayDepth());
   }
 
-  public setPowerMode(active: boolean): void {
-    this.powerMode = active;
+  public setBrilliantMode(active: boolean): void {
+    this.brilliantMode = active;
     if (active) { this.attackMode = false; this.defensiveMode = false; this.eloRating = null; }
   }
 
-  public isPowerModeActive(): boolean {
-    return this.powerMode;
+  public isBrilliantModeActive(): boolean {
+    return this.brilliantMode;
   }
 
   public setAttackMode(active: boolean): void {
     this.attackMode = active;
-    if (active) { this.powerMode = false; this.defensiveMode = false; this.eloRating = null; }
+    if (active) { this.brilliantMode = false; this.defensiveMode = false; this.eloRating = null; }
   }
 
   public isAttackModeActive(): boolean {
@@ -192,7 +190,7 @@ export class EngineService {
 
   public setDefensiveMode(active: boolean): void {
     this.defensiveMode = active;
-    if (active) { this.powerMode = false; this.attackMode = false; this.eloRating = null; }
+    if (active) { this.brilliantMode = false; this.attackMode = false; this.eloRating = null; }
   }
 
   public isDefensiveModeActive(): boolean {
@@ -202,7 +200,7 @@ export class EngineService {
   public setElo(rating: number | null): void {
     this.eloRating = rating === null ? null : getEloConfig(rating).rating;
     if (rating !== null) {
-      this.powerMode = false;
+      this.brilliantMode = false;
       this.attackMode = false;
       this.defensiveMode = false;
     }
@@ -218,7 +216,6 @@ export class EngineService {
 
   public getAnalysisDepth(): Depth {
     if (this.eloRating !== null) return getEloConfig(this.eloRating).targetDepth;
-    if (this.powerMode) return POWER_ENGINE_CONFIG.defaultDepth;
     return this.getStyleConfig()?.defaultDepth ?? this.config.defaultDepth;
   }
 
@@ -226,7 +223,7 @@ export class EngineService {
     if (this.eloRating !== null) return getEloConfig(this.eloRating).autoPlayDepth;
     const styleConfig = this.getStyleConfig();
     if (styleConfig !== null) return styleConfig.autoPlayDepth;
-    return this.powerMode ? POWER_ENGINE_CONFIG.autoPlayDepth : this.config.autoPlayDepth;
+    return this.config.autoPlayDepth;
   }
 
   public stop(): void {
@@ -435,7 +432,7 @@ export class EngineService {
         selectedDepth = selected.depth;
         selectedMate = selected.mate ?? null;
       }
-    } else if (this.attackMode || this.defensiveMode) {
+    } else if (this.brilliantMode || this.attackMode || this.defensiveMode) {
       const selected = selectMoveForMode(
         [...this.candidates.values()],
         this.getAssistantMode(),
@@ -481,7 +478,7 @@ export class EngineService {
     const pvMatch = message.match(/ pv ([a-h][1-8][a-h][1-8](?:[qrbn])?)/);
 
     if (!depthMatch || !pvMatch || (!centipawnMatch && !mateMatch)) return;
-    if ((this.attackMode || this.defensiveMode) && /\b(?:lowerbound|upperbound)\b/.test(message)) return;
+    if ((this.brilliantMode || this.attackMode || this.defensiveMode) && /\b(?:lowerbound|upperbound)\b/.test(message)) return;
 
     const score = centipawnMatch
       ? Number.parseInt(centipawnMatch[1], 10)
@@ -501,7 +498,7 @@ export class EngineService {
       this.candidates.set(multiPv, { move, score, depth, multipv: multiPv, mate, pv });
     }
 
-    if (this.attackMode || this.defensiveMode) {
+    if (this.brilliantMode || this.attackMode || this.defensiveMode) {
       // A completed five-line cohort gives a stable style choice. PV1 still
       // provides fast provisional updates while the other lines are searched.
       if (multiPv !== 1 && multiPv !== 5) return;
@@ -532,13 +529,19 @@ export class EngineService {
   }
 
   private getAssistantMode(): AssistantMode {
+    if (this.brilliantMode) return 'brilliant';
     if (this.attackMode) return 'attack';
     if (this.defensiveMode) return 'defensive';
     if (this.eloRating !== null) return 'elo';
-    return this.powerMode ? 'power' : 'normal';
+    return 'normal';
   }
 
-  private getStyleConfig(): typeof ATTACK_ENGINE_CONFIG | typeof DEFENSIVE_ENGINE_CONFIG | null {
+  private getStyleConfig():
+    | typeof BRILLIANT_ENGINE_CONFIG
+    | typeof ATTACK_ENGINE_CONFIG
+    | typeof DEFENSIVE_ENGINE_CONFIG
+    | null {
+    if (this.brilliantMode) return BRILLIANT_ENGINE_CONFIG;
     return this.attackMode ? ATTACK_ENGINE_CONFIG : this.defensiveMode ? DEFENSIVE_ENGINE_CONFIG : null;
   }
 

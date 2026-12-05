@@ -6,7 +6,7 @@
 export type PlayerColor = 'w' | 'b';
 
 /** Assistant operation modes */
-export type AssistantMode = 'normal' | 'power' | 'attack' | 'defensive' | 'elo';
+export type AssistantMode = 'normal' | 'brilliant' | 'attack' | 'defensive' | 'elo';
 
 /** Chess piece types */
 export type PieceType = 'p' | 'r' | 'n' | 'b' | 'q' | 'k';

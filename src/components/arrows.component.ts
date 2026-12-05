@@ -61,10 +61,10 @@ export function getArrowColors(mode: AssistantMode, isBrilliant: boolean = false
         fill: '#ff6d00', // Orange for offensive pressure
         shadow: 'rgba(255, 109, 0, 0.7)',
       };
-    case 'power':
+    case 'brilliant':
       return {
-        fill: '#3b82f6', // Royal blue for deep Power analysis
-        shadow: 'rgba(59, 130, 246, 0.7)',
+        fill: '#00bcd4', // Clean diamond cyan for Brilliant Mode
+        shadow: 'rgba(0, 188, 212, 0.7)',
       };
     case 'defensive':
       return {

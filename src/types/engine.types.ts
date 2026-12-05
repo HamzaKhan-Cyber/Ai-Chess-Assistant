@@ -54,11 +54,12 @@ export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   autoPlayDepth: 10,
 };
 
-/** Supercharged 10,000 ELO God-Mode engine settings for Power Mode. */
-export const POWER_ENGINE_CONFIG = {
-  defaultDepth: 22,
-  autoPlayDepth: 15,
+/** 2-Phase Brilliant (!!) Move Hunter engine settings: MultiPV 5 deep tactical search. */
+export const BRILLIANT_ENGINE_CONFIG = {
+  defaultDepth: 20,
+  autoPlayDepth: 14,
   hashSizeMb: 256,
+  multiPv: 5,
 } as const;
 
 /** Compare five engine lines for active, tactically sound attacking play. */

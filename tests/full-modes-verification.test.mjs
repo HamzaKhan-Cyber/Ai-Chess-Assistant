@@ -31,16 +31,17 @@ function compileAndRun(filePath, customGlobals = {}) {
 
 test('VERIFICATION: Mode configurations and parameter integrity', () => {
   const engineTypes = compileAndRun('../src/types/engine.types.ts');
-  const { DEFAULT_ENGINE_CONFIG, POWER_ENGINE_CONFIG, ATTACK_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG } = engineTypes;
+  const { DEFAULT_ENGINE_CONFIG, BRILLIANT_ENGINE_CONFIG, ATTACK_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG } = engineTypes;
 
   // Normal mode defaults
   assert.equal(DEFAULT_ENGINE_CONFIG.defaultDepth, 15);
   assert.equal(DEFAULT_ENGINE_CONFIG.autoPlayDepth, 10);
 
-  // Power mode defaults (10K ELO God-Mode)
-  assert.equal(POWER_ENGINE_CONFIG.defaultDepth, 22);
-  assert.equal(POWER_ENGINE_CONFIG.hashSizeMb, 256);
-  assert.equal(POWER_ENGINE_CONFIG.autoPlayDepth, 15);
+  // Brilliant mode defaults (2-Phase MultiPV 5 Sacrifice Hunter)
+  assert.equal(BRILLIANT_ENGINE_CONFIG.defaultDepth, 20);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.hashSizeMb, 256);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.autoPlayDepth, 14);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.multiPv, 5);
 
   assert.equal(ATTACK_ENGINE_CONFIG.defaultDepth, 18);
   assert.equal(ATTACK_ENGINE_CONFIG.hashSizeMb, 64);
@@ -65,28 +66,24 @@ test('VERIFICATION: Move selection and delay logic across all modes', () => {
   const normalPick = selectMoveForMode(candidates, 'normal');
   assert.equal(normalPick?.move, 'e2e4');
 
-  // 2. Power mode -> must pick PV1
-  const powerPick = selectMoveForMode(candidates, 'power');
-  assert.equal(powerPick?.move, 'e2e4');
-
   const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-  for (const mode of ['attack', 'defensive']) {
+  for (const mode of ['brilliant', 'attack', 'defensive']) {
     const pick = selectMoveForMode(candidates, mode, fen);
     assert.ok(candidates.includes(pick));
   }
 
-  // Both styles keep a forced win ahead of positional preferences.
+  // All tactical/positional styles keep a forced win ahead of positional preferences.
   const mateCandidates = [
     { move: 'd1h5', score: 800, depth: 15, multipv: 1, mate: null },
     { move: 'f1c4', score: 100000, depth: 15, multipv: 2, mate: 2 },
   ];
-  for (const mode of ['attack', 'defensive']) {
+  for (const mode of ['brilliant', 'attack', 'defensive']) {
     assert.equal(selectMoveForMode(mateCandidates, mode, fen)?.move, 'f1c4');
   }
 
   // 5. Delay verification
   assert.equal(getAutoPlayDelayMs('normal'), 0);
-  assert.equal(getAutoPlayDelayMs('power'), 0);
+  assert.equal(getAutoPlayDelayMs('brilliant'), 0);
 
   assert.equal(getAutoPlayDelayMs('attack'), 0);
   assert.equal(getAutoPlayDelayMs('defensive'), 0);

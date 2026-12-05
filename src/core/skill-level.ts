@@ -151,8 +151,8 @@ export function getEloConfig(rawRating: number): EloConfig {
   return {
     rating,
     tier: 'max',
-    label: '10K God-Mode (2800+)',
-    badge: `⚡ 10K ELO (God-Mode)`,
+    label: 'Maximum (2800+)',
+    badge: `🎯 ${rating} ELO (Max)`,
     skillLevel: 20,
     targetDepth: 22,
     autoPlayDepth: 15,

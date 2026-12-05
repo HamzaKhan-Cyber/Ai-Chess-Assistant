@@ -62,7 +62,7 @@ export class ChessAssistant {
       onDeactivate: (): void => this.deactivate(),
       onColorSelect: (color): void => this.activate(color),
       onAutoPlayToggle: (active): void => this.handleAutoPlayToggle(active),
-      onPowerModeToggle: (active): void => this.handlePowerModeToggle(active),
+      onBrilliantModeToggle: (active): void => this.handleBrilliantModeToggle(active),
       onAttackModeToggle: (active): void => this.handleStyleModeToggle('attack', active),
       onDefensiveModeToggle: (active): void => this.handleStyleModeToggle('defensive', active),
       onEloChange: (rating): void => this.handleEloChange(rating),
@@ -143,7 +143,7 @@ export class ChessAssistant {
 
     this.waitingForOpponentMove = false;
     this.autoPlayManager.setActive(false);
-    this.engine.setPowerMode(false);
+    this.engine.setBrilliantMode(false);
     this.engine.setAttackMode(false);
     this.engine.setDefensiveMode(false);
     this.engine.setElo(null);
@@ -196,11 +196,11 @@ export class ChessAssistant {
     const isFinal = event.type === 'bestmove';
     this.analysisManager.addEntry(move, score, depth, isFinal);
 
-    const isPower = this.engine.isPowerModeActive();
+    const isBrilliantMode = this.engine.isBrilliantModeActive();
     const currentPlacement = boardService.getLastBoardState() || boardService.generateFEN();
 
     let isBrilliant = false;
-    if (isPower && currentPlacement) {
+    if (isBrilliantMode && currentPlacement !== '') {
       const tactical = classifyTacticalMove(
         currentPlacement,
         move,
@@ -210,37 +210,31 @@ export class ChessAssistant {
         depth
       );
       isBrilliant = tactical.isBrilliant;
-      this.panel.updateStatus(tactical.formattedStatus);
-
-      if (tactical.isBrilliant || tactical.isDanger) {
-        this.panel.updateThreat({
-          type: tactical.isMate ? 'mate' : 'hanging',
-          severity: tactical.isBrilliant ? 'warning' : 'safe',
-          message: `⚔️ 10K Tactical Dominance: ${tactical.description}`,
-        });
-      } else {
-        const threat = detectThreats(currentPlacement, this.playerColor, score);
-        this.panel.updateThreat(threat);
-      }
+      this.panel.updateStatus(
+        tactical.isBrilliant || tactical.isMate
+          ? tactical.formattedStatus
+          : isFinal
+            ? `💎 Suggested: ${move}`
+            : `💎 Depth ${depth}: ${move}`
+      );
     } else {
       const prefix = this.attackModeActive
         ? '⚔️ Attack: '
         : this.defensiveModeActive
           ? '🛡️ Defensive: '
           : this.eloModeActive
-          ? `🎯 ELO ${this.engine.getElo()}: `
-          : '';
+            ? `🎯 ELO ${this.engine.getElo()}: `
+            : '';
       this.panel.updateStatus(
         isFinal
           ? `${prefix}Suggested Move: ${move}`
           : `${prefix}Depth: ${depth} | Score: ${score} | Move: ${move}`
       );
+    }
 
-      // Update Threat Radar when engine score updates
-      if (currentPlacement) {
-        const threat = detectThreats(currentPlacement, this.playerColor, score);
-        this.panel.updateThreat(threat);
-      }
+    if (currentPlacement !== '') {
+      const threat = detectThreats(currentPlacement, this.playerColor, score);
+      this.panel.updateThreat(threat);
     }
 
     this.panel.updateHistory(this.analysisManager.getHistory());
@@ -429,7 +423,7 @@ export class ChessAssistant {
     this.analyzePlacement(placement, 'Auto-play - calculating...');
   }
 
-  private handlePowerModeToggle(active: boolean): void {
+  private handleBrilliantModeToggle(active: boolean): void {
     this.cancelPendingAutoMove();
     if (active) {
       this.attackModeActive = false;
@@ -438,11 +432,11 @@ export class ChessAssistant {
       this.engine.setElo(null);
       this.panel.updateEloBadge(null);
     }
-    this.engine.setPowerMode(active);
+    this.engine.setBrilliantMode(active);
     this.analysisManager.clearHistory();
 
     if (!this.isActive || this.waitingForOpponentMove) {
-      this.panel.updateStatus(active ? '⚡ 10K Power ON' : 'Normal Mode');
+      this.panel.updateStatus(active ? '💎 Brilliant Mode ON' : 'Normal Mode');
       return;
     }
 
@@ -450,9 +444,7 @@ export class ChessAssistant {
     const placement = trackedPlacement !== '' ? trackedPlacement : boardService.generateFEN();
     this.analyzePlacement(
       placement,
-      active
-        ? `⚡ 10K ELO God-Mode - searching depth ${this.engine.getAnalysisDepth()} (256MB hash)...`
-        : 'Normal Mode - analyzing...'
+      active ? '💎 Brilliant - scanning sacrifices...' : 'Normal Mode - analyzing...'
     );
   }
 
@@ -466,7 +458,7 @@ export class ChessAssistant {
       this.engine.setDefensiveMode(active);
     }
     if (active) {
-      this.engine.setPowerMode(false);
+      this.engine.setBrilliantMode(false);
       this.attackModeActive = mode === 'attack';
       this.defensiveModeActive = mode === 'defensive';
       this.eloModeActive = false;
@@ -521,7 +513,7 @@ export class ChessAssistant {
     if (this.attackModeActive) return 'attack';
     if (this.defensiveModeActive) return 'defensive';
     if (this.eloModeActive) return 'elo';
-    if (this.engine.isPowerModeActive()) return 'power';
+    if (this.engine.isBrilliantModeActive()) return 'brilliant';
     return 'normal';
   }
 

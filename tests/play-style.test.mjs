@@ -31,7 +31,24 @@ test('the same position produces direct checking pressure in Attack and piece co
   assert.equal(selectMoveForMode(choices, 'attack', queenFen).move, 'h4g5');
   assert.equal(selectMoveForMode(choices, 'defensive', queenFen).move, 'h4e1');
   assert.equal(selectMoveForMode(choices, 'normal', queenFen).move, 'h4e1');
-  assert.equal(selectMoveForMode(choices, 'power', queenFen).move, 'h4e1');
+});
+
+test('Brilliant Mode picks a sound direct or counter-sacrifice over a quiet PV1 move', () => {
+  // 1. Direct Greek Gift Bishop Sacrifice (d3h7!! +215) chosen over quiet castling (e1g1 +250)
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
+  const directChoices = [candidate('e1g1', 250, 1), candidate('d3h7', 215, 2)];
+  assert.equal(getStyleMoveFeatures(greekGiftFen, directChoices[1]).isSacrifice, true);
+  assert.equal(selectMoveForMode(directChoices, 'brilliant', greekGiftFen).move, 'd3h7');
+
+  // 2. Ignored-threat Counter-Sacrifice: Nc3 is attacked by d4 pawn; leaving Nc3 en prise with Bc4!! (+190) beats retreating Nb1 (+220)
+  const counterSacFen = 'r1bqkbnr/ppp2ppp/2n5/4p3/3pP3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq - 0 1';
+  const counterChoices = [candidate('c3b1', 220, 1), candidate('f1c4', 190, 2)];
+  assert.equal(getStyleMoveFeatures(counterSacFen, counterChoices[1]).isSacrifice, true);
+  assert.equal(selectMoveForMode(counterChoices, 'brilliant', counterSacFen).move, 'f1c4');
+
+  // 3. Unsound blunder sacrifice (-200) is strictly rejected in favor of PV1
+  const unsoundChoices = [candidate('e1g1', 150, 1), candidate('d3h7', -200, 2)];
+  assert.equal(selectMoveForMode(unsoundChoices, 'brilliant', greekGiftFen).move, 'e1g1');
 });
 
 test('Black uses its own king/piece safety and attacks White, not hard-coded board zones', () => {
@@ -170,7 +187,7 @@ test('promotion changes attack geometry and missing/spurious promotion suffixes 
 });
 
 test('new modes add no Auto wait while retained Elo pacing still spans 1–10 seconds', () => {
-  for (const mode of ['normal', 'power', 'attack', 'defensive'])
+  for (const mode of ['normal', 'brilliant', 'attack', 'defensive'])
     assert.equal(getAutoPlayDelayMs(mode), 0);
   let sequence = [0, 0];
   assert.equal(

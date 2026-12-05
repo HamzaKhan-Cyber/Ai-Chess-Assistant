@@ -18,6 +18,8 @@ export interface MoveCandidate {
 
 export const ATTACK_MAX_LOSS_CP = 80;
 export const DEFENSIVE_MAX_LOSS_CP = 35;
+export const BRILLIANT_MAX_LOSS_CP = 65;
+export const BRILLIANT_SETUP_MAX_LOSS_CP = 40;
 const MOVE_PATTERN = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const VALUES: Record<string, number> = { P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20_000 };
 type Board = (string | null)[];
@@ -50,9 +52,10 @@ export interface StyleMoveFeatures {
   development: number;
   replyMaterialLoss: number;
   replyExposure: number;
+  isSacrifice?: boolean;
 }
 
-/** Select from evaluated alternatives without changing Normal, Power or Elo. */
+/** Select from evaluated alternatives without changing Normal or Elo. */
 export function selectMoveForMode(
   candidates: readonly MoveCandidate[],
   mode: AssistantMode,
@@ -60,50 +63,99 @@ export function selectMoveForMode(
 ): MoveCandidate | null {
   const fresh = trustworthyCandidates(candidates);
   const best = fresh[0] ?? null;
-  if (best === null || (mode !== 'attack' && mode !== 'defensive')) return best;
+  if (
+    best === null ||
+    (mode !== 'attack' && mode !== 'defensive' && mode !== 'brilliant')
+  ) {
+    return best;
+  }
 
-  // Both styles finish a proven mate, even when a quieter defense was requested.
+  const position = fen !== undefined ? parsePosition(fen) : null;
+
+  // Finish a proven mate; in Brilliant mode, prefer a sacrificial mate if equally fast (+1 ply).
   const wins = fresh.filter((c) => c.mate !== null && c.mate !== undefined && c.mate > 0);
-  if (wins.length > 0) return wins.sort((a, b) => a.mate! - b.mate! || b.depth - a.depth)[0];
+  if (wins.length > 0) {
+    const sortedWins = [...wins].sort((a, b) => a.mate! - b.mate! || b.depth - a.depth);
+    if (mode === 'brilliant' && position !== null) {
+      const fastest = sortedWins[0].mate!;
+      const sacMate = sortedWins.find(
+        (c) => c.mate! <= fastest + 1 && inspectMove(position, c)?.isSacrifice === true
+      );
+      if (sacMate !== undefined) return sacMate;
+    }
+    return sortedWins[0];
+  }
   const nonMates = fresh.filter((c) => c.mate === null || c.mate === undefined);
   if (nonMates.length === 0) {
     // All searched choices lose by mate: prolong resistance rather than rushing it.
     return [...fresh].sort((a, b) => Math.abs(b.mate!) - Math.abs(a.mate!))[0];
   }
-  if (fen === undefined) return best;
-  const position = parsePosition(fen);
   if (position === null) return best;
   const baseline = inspectPosition(position.board, position.turn);
-  const limit = mode === 'attack' ? ATTACK_MAX_LOSS_CP : DEFENSIVE_MAX_LOSS_CP;
+  const limit =
+    mode === 'attack'
+      ? ATTACK_MAX_LOSS_CP
+      : mode === 'brilliant'
+        ? BRILLIANT_MAX_LOSS_CP
+        : DEFENSIVE_MAX_LOSS_CP;
   const bestNonMate = nonMates.reduce((a, b) => (a.score >= b.score ? a : b));
   const reference = best.mate === null || best.mate === undefined ? best : bestNonMate;
   let selected = reference;
   let bestStyleScore = Number.NEGATIVE_INFINITY;
 
   for (const candidate of nonMates) {
-    if (reference.score - candidate.score > limit) continue;
+    const loss = reference.score - candidate.score;
+    if (loss > limit) continue;
     // Do not throw away a winning position, or turn an equal one into a clear loss.
     if (reference.score >= 100 && candidate.score < 50) continue;
     if (reference.score >= 0 && candidate.score < -20) continue;
     const features = inspectMove(position, candidate);
     if (features === null) continue;
-    const styleScore =
-      mode === 'attack'
-        ? (features.givesCheck ? 200 : 0) +
-          features.enemyKingPressure * 16 +
-          (features.enemyExposure - baseline.enemyExposure) * 0.55 +
-          features.captureValue * 0.18 +
-          (features.activity - baseline.activity) * 1.5 +
-          features.development * 30 -
-          features.ownExposure * 0.08 +
-          candidate.score * 0.1
-        : (baseline.ownExposure - features.ownExposure) * 3 +
-          (baseline.ownKingDanger - features.ownKingDanger) * 20 +
-          (features.ownCoverage - baseline.ownCoverage) * 0.1 +
-          (features.shelter - baseline.shelter) * 15 -
-          features.replyMaterialLoss * 3 -
-          features.replyExposure * 0.5 +
-          candidate.score * 0.15;
+
+    let styleScore: number;
+    if (mode === 'brilliant') {
+      const isSoundSacrifice = features.isSacrifice === true && candidate.score >= 80;
+      if (!isSoundSacrifice && loss > BRILLIANT_SETUP_MAX_LOSS_CP) continue;
+      if (isSoundSacrifice) {
+        // Phase 2 (Strike): Sound Brilliant (!!) sacrifice always takes priority over quiet moves
+        styleScore =
+          10_000 +
+          (features.givesCheck ? 250 : 0) +
+          features.enemyKingPressure * 20 +
+          candidate.score * 0.5;
+      } else {
+        // Phase 1 (Setup): Keep pieces alive (avoid dry trades) & build king-zone tactical tension
+        const dryTradePenalty = features.captureValue >= 300 ? 25 : 0;
+        styleScore =
+          (features.givesCheck ? 140 : 0) +
+          features.enemyKingPressure * 22 +
+          (features.enemyExposure - baseline.enemyExposure) * 0.75 +
+          (features.activity - baseline.activity) * 1.8 +
+          features.development * 35 -
+          dryTradePenalty -
+          features.ownExposure * 0.06 +
+          candidate.score * 0.2;
+      }
+    } else if (mode === 'attack') {
+      styleScore =
+        (features.givesCheck ? 200 : 0) +
+        features.enemyKingPressure * 16 +
+        (features.enemyExposure - baseline.enemyExposure) * 0.55 +
+        features.captureValue * 0.18 +
+        (features.activity - baseline.activity) * 1.5 +
+        features.development * 30 -
+        features.ownExposure * 0.08 +
+        candidate.score * 0.1;
+    } else {
+      styleScore =
+        (baseline.ownExposure - features.ownExposure) * 3 +
+        (baseline.ownKingDanger - features.ownKingDanger) * 20 +
+        (features.ownCoverage - baseline.ownCoverage) * 0.1 +
+        (features.shelter - baseline.shelter) * 15 -
+        features.replyMaterialLoss * 3 -
+        features.replyExposure * 0.5 +
+        candidate.score * 0.15;
+    }
     if (
       styleScore > bestStyleScore ||
       (styleScore === bestStyleScore && candidate.multipv < selected.multipv)
@@ -407,12 +459,42 @@ function inspectMove(position: Position, candidate: MoveCandidate): StyleMoveFea
   result.captureValue =
     material(position.board, other(position.turn)) - material(next.board, other(position.turn));
   const from = squareIndex(candidate.move.slice(0, 2));
+  const to = squareIndex(candidate.move.slice(2, 4));
   const piece = position.board[from]!;
+  const movingVal = valueOf(piece);
   if (
     'NB'.includes(piece.toUpperCase()) &&
     Math.floor(from / 8) === (position.turn === 'w' ? 7 : 0)
   )
     result.development = 1;
+
+  // Detect sound sacrifice (direct material/exchange offer or leaving own piece en prise)
+  const ownNext = attackMap(next.board, position.turn);
+  const enemyNext = attackMap(next.board, other(position.turn));
+  let isSacrifice = false;
+  if (movingVal >= 320 && movingVal < 20_000 && enemyNext.count[to] > 0) {
+    if (
+      (result.captureValue === 0 && (ownNext.count[to] === 0 || enemyNext.cheapest[to] < movingVal)) ||
+      movingVal - result.captureValue >= 180
+    ) {
+      isSacrifice = true;
+    }
+  }
+  if (!isSacrifice) {
+    for (let sq = 0; sq < 64; sq++) {
+      if (sq === to) continue;
+      const p = next.board[sq];
+      if (p === null || colorOf(p) !== position.turn) continue;
+      const val = valueOf(p);
+      if (val < 320 || val >= 20_000 || result.captureValue >= val - 50) continue;
+      if (enemyNext.count[sq] > 0 && (ownNext.count[sq] === 0 || enemyNext.cheapest[sq] < val)) {
+        isSacrifice = true;
+        break;
+      }
+    }
+  }
+  result.isSacrifice = isSacrifice;
+
   // Consider the engine's strongest immediate reply, not just the pretty root move.
   if (candidate.pv?.[0] === candidate.move && candidate.pv.length > 1) {
     const reply = applyMove(next, candidate.pv[1]);

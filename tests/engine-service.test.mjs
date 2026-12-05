@@ -96,10 +96,11 @@ function createHarness(randomValues = []) {
       defaultDepth: 15,
       autoPlayDepth: 10,
     },
-    POWER_ENGINE_CONFIG: {
-      defaultDepth: 22,
-      autoPlayDepth: 15,
+    BRILLIANT_ENGINE_CONFIG: {
+      defaultDepth: 20,
+      autoPlayDepth: 14,
       hashSizeMb: 256,
+      multiPv: 5,
     },
     ATTACK_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 10, hashSizeMb: 64, multiPv: 5 },
     DEFENSIVE_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 12, hashSizeMb: 64, multiPv: 5 },
@@ -208,7 +209,7 @@ test('retained Elo mode requests MultiPV 5 and selects a bounded alternative', (
   assert.equal(harness.engine.getBestMove(), 'd2d4');
 });
 
-test('Normal and Power quick analysis keep MultiPV 1 and their existing settings', () => {
+test('Normal keeps MultiPV 1 while Brilliant Mode runs MultiPV 5 sacrifice hunter', () => {
   const harness = createHarness();
   harness.engine.analyzeQuick(START_FEN);
 
@@ -224,13 +225,33 @@ test('Normal and Power quick analysis keep MultiPV 1 and their existing settings
     message: 'bestmove e2e4',
   });
 
-  harness.engine.setPowerMode(true);
-  harness.engine.analyzeQuick(AFTER_E4_FEN);
-  const powerRequest = harness.analyses().at(-1);
-  assert.equal(powerRequest.multiPv, 1);
-  assert.equal(powerRequest.skillLevel, 20);
-  assert.equal(powerRequest.depth, 15);
-  assert.equal(powerRequest.hashSizeMb, 256);
+  harness.engine.setBrilliantMode(true);
+  // Greek Gift position where PV1 is quiet O-O (+240) and PV2 is Bxh7+!! (+210)
+  const greekGiftFen = 'r1bq1rk1/ppp2ppp/2n1pn2/3p4/2PP4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 1';
+  harness.engine.analyzeQuick(greekGiftFen);
+  const brilliantRequest = harness.analyses().at(-1);
+  assert.equal(brilliantRequest.multiPv, 5);
+  assert.equal(brilliantRequest.skillLevel, 20);
+  assert.equal(brilliantRequest.depth, 14);
+  assert.equal(brilliantRequest.hashSizeMb, 256);
+
+  harness.emit({
+    type: 'message',
+    requestId: brilliantRequest.requestId,
+    message: 'info depth 14 multipv 1 score cp 240 pv e1g1 d5c4',
+  });
+  harness.emit({
+    type: 'message',
+    requestId: brilliantRequest.requestId,
+    message: 'info depth 14 multipv 2 score cp 210 pv d3h7 g8h7',
+  });
+  harness.emit({
+    type: 'message',
+    requestId: brilliantRequest.requestId,
+    message: 'bestmove e1g1',
+  });
+  assert.equal(harness.engine.getBestMove(), 'd3h7', 'Brilliant Mode selects sound sacrifice over quiet PV1');
+  assert.equal(harness.engine.getScore(), 210);
 });
 
 test('stale request events cannot update or finish the latest analysis', () => {
@@ -309,20 +330,20 @@ test('Defensive protects a threatened queen and preserves the selected score/mat
   assert.equal(harness.engine.getMate(), null);
 });
 
-test('new style modes, Power and Elo are mutually exclusive without leaking settings', () => {
+test('Brilliant, Attack, Defensive and Elo are mutually exclusive without leaking settings', () => {
   const harness = createHarness();
-  harness.engine.setPowerMode(true);
+  harness.engine.setBrilliantMode(true);
   harness.engine.setAttackMode(true);
-  assert.equal(harness.engine.isPowerModeActive(), false);
+  assert.equal(harness.engine.isBrilliantModeActive(), false);
   assert.equal(harness.engine.isAttackModeActive(), true);
   harness.engine.setDefensiveMode(true);
   assert.equal(harness.engine.isAttackModeActive(), false);
   assert.equal(harness.engine.isDefensiveModeActive(), true);
   harness.engine.setElo(2000);
   assert.equal(harness.engine.isDefensiveModeActive(), false);
-  harness.engine.setPowerMode(true);
+  harness.engine.setBrilliantMode(true);
   assert.equal(harness.engine.getElo(), null);
-  harness.engine.setPowerMode(false);
+  harness.engine.setBrilliantMode(false);
   harness.engine.analyzeQuick(START_FEN);
   assert.equal(harness.analyses().at(-1).multiPv, 1);
   assert.equal(harness.analyses().at(-1).skillLevel, 20);

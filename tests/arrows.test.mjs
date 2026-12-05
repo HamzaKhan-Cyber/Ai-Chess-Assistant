@@ -111,7 +111,7 @@ test('getArrowColors returns distinct visual branding per mode', () => {
   assert.equal(getArrowColors('normal').fill, '#22c55e');
   assert.equal(getArrowColors('defensive').fill, '#06b6d4');
   assert.equal(getArrowColors('attack').fill, '#ff6d00'); // Fiery orange
-  assert.equal(getArrowColors('power').fill, '#3b82f6'); // Royal blue
+  assert.equal(getArrowColors('brilliant').fill, '#00bcd4'); // Diamond cyan
 });
 
 test('calculateArrowGeometry produces straight arrow path for linear moves', () => {

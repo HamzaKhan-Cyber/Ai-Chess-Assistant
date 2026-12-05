@@ -15,7 +15,7 @@ interface PanelCallbacks {
   onDeactivate: () => void;
   onColorSelect: ColorSelectionCallback;
   onAutoPlayToggle: (active: boolean) => void;
-  onPowerModeToggle: (active: boolean) => void;
+  onBrilliantModeToggle: (active: boolean) => void;
   onAttackModeToggle: (active: boolean) => void;
   onDefensiveModeToggle: (active: boolean) => void;
   onGhostModeToggle?: (active: boolean) => void;
@@ -33,7 +33,7 @@ export class PanelComponent {
   private panel: HTMLElement | null = null;
   private callbacks: PanelCallbacks;
   private isAutoPlayActive = false;
-  private isPowerModeActive = false;
+  private isBrilliantModeActive = false;
   private isAttackModeActive = false;
   private isDefensiveModeActive = false;
   private isEloModeActive = false;
@@ -210,14 +210,7 @@ export class PanelComponent {
   public updateStatus(text: string): void {
     const el = this.getEl('ca-status');
     if (el) {
-      const modes = [
-        this.isAutoPlayActive ? 'Auto' : '',
-        this.isAttackModeActive ? '⚔️ Attack' : '',
-        this.isDefensiveModeActive ? '🛡️ Defensive' : '',
-        this.isEloModeActive ? `🎯 ${this.currentEloRating}` : '',
-        this.isGhostModeActive ? '👻 Ghost' : '',
-      ].filter((mode) => mode !== '');
-      el.textContent = modes.length > 0 ? `${text} (${modes.join(' · ')})` : text;
+      el.textContent = text;
     }
   }
 
@@ -276,11 +269,11 @@ export class PanelComponent {
       autoBtn.textContent = 'Auto';
     }
 
-    this.isPowerModeActive = false;
-    const powerBtn = this.getEl('ca-power-btn');
-    if (powerBtn) {
-      powerBtn.classList.remove('active', 'power');
-      powerBtn.textContent = '⚡ 10K Power';
+    this.isBrilliantModeActive = false;
+    const brilliantBtn = this.getEl('ca-brilliant-btn');
+    if (brilliantBtn) {
+      brilliantBtn.classList.remove('active', 'brilliant');
+      brilliantBtn.textContent = '💎 Brilliant';
     }
 
     this.isAttackModeActive = false;
@@ -533,7 +526,7 @@ export class PanelComponent {
       }
       .ca-action-btn:hover { border-color: #2563eb; color: #2563eb; }
       .ca-action-btn.active { background: #16a34a; color: #fff; border-color: #16a34a; }
-      .ca-action-btn.power { background: linear-gradient(135deg, #0284c7 0%, #7c3aed 100%); color: #fff; border-color: #0284c7; box-shadow: 0 0 10px rgba(2, 132, 199, 0.6); }
+      .ca-action-btn.brilliant { background: #0891b2; color: #fff; border-color: #0891b2; }
       .ca-action-btn.attack { background: #ea580c; color: #fff; border-color: #ea580c; }
       .ca-action-btn.defensive { background: #0284c7; color: #fff; border-color: #0284c7; }
       .ca-action-btn.ghost { background: #475569; color: #fff; border-color: #475569; }
@@ -808,7 +801,7 @@ export class PanelComponent {
           <button class="ca-action-btn" id="ca-attack-btn" title="Attack: Active threats, checks, captures and pressure on the opponent king">⚔️ Attack</button>
           <button class="ca-action-btn" id="ca-defensive-btn" title="Defensive: King safety, protecting attacked pieces and solid positions">🛡️ Defensive</button>
           <button class="ca-action-btn active ghost" id="ca-ghost-btn" title="Ghost Mode: Minimalist stealth dots (Ctrl+Shift+H to Panic Hide)">Ghost ON</button>
-          <button class="ca-action-btn" id="ca-power-btn" title="⚡ 10K ELO God-Mode: Maximum Depth 26, 256MB Hash, Brilliant (!!) Move Hunter">⚡ 10K Power</button>
+          <button class="ca-action-btn" id="ca-brilliant-btn" title="Brilliant Mode: MultiPV 5 tactical setup & sound (!!) sacrifice hunter">💎 Brilliant</button>
           <button class="ca-action-btn" id="ca-elo-btn" title="Dynamic Elo & Skill Level (800 - 3000)">🎯 Elo</button>
           <button class="ca-action-btn" id="ca-arrow-btn" title="Dynamic visual SVG arrows on board">Arrow</button>
           <button class="ca-action-btn" id="ca-switch-btn">Switch</button>
@@ -874,10 +867,10 @@ export class PanelComponent {
     });
 
     // Analysis modes are mutually exclusive; Auto, Ghost and arrows stay independent.
-    panel.querySelector('#ca-power-btn')?.addEventListener('click', () => {
-      const active = !this.isPowerModeActive;
-      this.setExclusiveMode(active ? 'power' : null);
-      this.callbacks.onPowerModeToggle(active);
+    panel.querySelector('#ca-brilliant-btn')?.addEventListener('click', () => {
+      const active = !this.isBrilliantModeActive;
+      this.setExclusiveMode(active ? 'brilliant' : null);
+      this.callbacks.onBrilliantModeToggle(active);
     });
     panel.querySelector('#ca-attack-btn')?.addEventListener('click', () => {
       const active = !this.isAttackModeActive;
@@ -956,13 +949,13 @@ export class PanelComponent {
     });
   }
 
-  private setExclusiveMode(mode: 'power' | 'attack' | 'defensive' | 'elo' | null): void {
-    this.isPowerModeActive = mode === 'power';
+  private setExclusiveMode(mode: 'brilliant' | 'attack' | 'defensive' | 'elo' | null): void {
+    this.isBrilliantModeActive = mode === 'brilliant';
     this.isAttackModeActive = mode === 'attack';
     this.isDefensiveModeActive = mode === 'defensive';
     this.isEloModeActive = mode === 'elo';
     const buttons = [
-      { id: 'ca-power-btn', mode: 'power', off: '⚡ 10K Power', on: '⚡ 10K ON' },
+      { id: 'ca-brilliant-btn', mode: 'brilliant', off: '💎 Brilliant', on: '💎 Brilliant ON' },
       { id: 'ca-attack-btn', mode: 'attack', off: '⚔️ Attack', on: '⚔️ Attack ON' },
       { id: 'ca-defensive-btn', mode: 'defensive', off: '🛡️ Defensive', on: '🛡️ Defensive ON' },
       { id: 'ca-elo-btn', mode: 'elo', off: '🎯 Elo', on: '🎯 ' + this.currentEloRating + ' Elo' },

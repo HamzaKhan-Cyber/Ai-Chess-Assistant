@@ -72,7 +72,7 @@ function createHarness() {
     getScore() { return 320; }
     getDepth() { return 12; }
     getMate() { return null; }
-    isPowerModeActive() { return false; }
+    isBrilliantModeActive() { return false; }
     getAnalysisDepth() { return 15; }
     getAutoPlayDepth() { return 12; }
     analyze(fen, depth) { analyses.push({ fen, depth }); }
@@ -82,7 +82,7 @@ function createHarness() {
     setDefensiveMode() {}
     setElo() {}
     getElo() { return 1500; }
-    setPowerMode() {}
+    setBrilliantMode() {}
     terminate() {}
     initialize() { return true; }
   }
