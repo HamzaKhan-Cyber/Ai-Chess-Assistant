@@ -62,6 +62,32 @@ export function classifyTacticalMove(
     ? `M${mate}`
     : `${effectiveScore >= 0 ? '+' : ''}${(effectiveScore / 100).toFixed(1)}`;
 
+  // Fast-path: skip SEE computation entirely while Stockfish is below the tactical horizon
+  if (depth < BRILLIANT_MIN_OVERRIDE_DEPTH) {
+    if (isForcedMate) {
+      return {
+        isBrilliant: false,
+        isDanger: true,
+        isMate: true,
+        sacrificeKind: 'none',
+        voluntarySeeLoss: 0,
+        badge: '💎 Mate',
+        description: `Mate in ${mate}`,
+        formattedStatus: `💎 Mate in ${mate}: ${move}`,
+      };
+    }
+    return {
+      isBrilliant: false,
+      isDanger: effectiveScore >= 300,
+      isMate: false,
+      sacrificeKind: 'none',
+      voluntarySeeLoss: 0,
+      badge: '💎 Brilliant',
+      description: 'Best move',
+      formattedStatus: `💎 Move: ${move} (${evalStr})`,
+    };
+  }
+
   const sac = analyzeBrilliantSacrifice(placementOrFen, move, playerColor);
 
   // Determine PV1 reference & best safe non-sacrificial alternative from MultiPV cohort (if available)

@@ -307,3 +307,12 @@ test('applies native Stockfish Skill Level for Elo requests and restores Skill L
     ['setoption name Skill Level value 1', 'setoption name Skill Level value 20']
   );
 });
+
+test('emits combined depth and movetime cap when movetimeMs is supplied', () => {
+  const harness = createHarness();
+  const worker = createEngine(harness);
+  worker.emitMessage('readyok');
+
+  analyze(harness, 1, 'fen-fast', { depth: 16, movetimeMs: 900, multiPv: 3, hashSizeMb: 64 });
+  assert.equal(worker.messages.includes('go depth 16 movetime 900'), true);
+});

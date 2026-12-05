@@ -34,21 +34,22 @@ test('VERIFICATION: Mode configurations and parameter integrity', () => {
   const { DEFAULT_ENGINE_CONFIG, BRILLIANT_ENGINE_CONFIG, ATTACK_ENGINE_CONFIG, DEFENSIVE_ENGINE_CONFIG } = engineTypes;
 
   // Normal mode defaults
-  assert.equal(DEFAULT_ENGINE_CONFIG.defaultDepth, 15);
+  assert.equal(DEFAULT_ENGINE_CONFIG.defaultDepth, 14);
   assert.equal(DEFAULT_ENGINE_CONFIG.autoPlayDepth, 10);
 
-  // Brilliant mode defaults (Strict MultiPV 3 @ Depth 22 SEE Sacrifice Engine)
-  assert.equal(BRILLIANT_ENGINE_CONFIG.defaultDepth, 22);
-  assert.equal(BRILLIANT_ENGINE_CONFIG.hashSizeMb, 256);
-  assert.equal(BRILLIANT_ENGINE_CONFIG.autoPlayDepth, 14);
+  // Brilliant mode defaults (Fast Sub-Second MultiPV 3 @ Depth 16 SEE Engine)
+  assert.equal(BRILLIANT_ENGINE_CONFIG.defaultDepth, 16);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.hashSizeMb, 64);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.autoPlayDepth, 12);
   assert.equal(BRILLIANT_ENGINE_CONFIG.multiPv, 3);
+  assert.equal(BRILLIANT_ENGINE_CONFIG.movetimeMs, 900);
 
-  assert.equal(ATTACK_ENGINE_CONFIG.defaultDepth, 18);
+  assert.equal(ATTACK_ENGINE_CONFIG.defaultDepth, 14);
   assert.equal(ATTACK_ENGINE_CONFIG.hashSizeMb, 64);
   assert.equal(ATTACK_ENGINE_CONFIG.autoPlayDepth, 10);
   assert.equal(ATTACK_ENGINE_CONFIG.multiPv, 5);
-  assert.equal(DEFENSIVE_ENGINE_CONFIG.defaultDepth, 18);
-  assert.equal(DEFENSIVE_ENGINE_CONFIG.autoPlayDepth, 12);
+  assert.equal(DEFENSIVE_ENGINE_CONFIG.defaultDepth, 14);
+  assert.equal(DEFENSIVE_ENGINE_CONFIG.autoPlayDepth, 11);
   assert.equal(DEFENSIVE_ENGINE_CONFIG.multiPv, 5);
 });
 

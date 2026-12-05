@@ -68,21 +68,26 @@
     const requestedHash = Number(message.hashSizeMb);
     const requestedMultiPv = Number(message.multiPv);
     const requestedSkillLevel = Number(message.skillLevel);
+    const requestedMovetime = Number(message.movetimeMs);
     return {
       requestId: message.requestId,
       fen: message.fen,
       depth: Number.isFinite(requestedDepth)
         ? Math.max(1, Math.min(99, Math.trunc(requestedDepth)))
-        : 15,
+        : 14,
       hashSizeMb: Number.isFinite(requestedHash)
         ? Math.max(1, Math.min(512, Math.trunc(requestedHash)))
-        : 16,
+        : 32,
       multiPv: Number.isFinite(requestedMultiPv)
         ? Math.max(1, Math.min(5, Math.trunc(requestedMultiPv)))
         : 1,
       skillLevel: Number.isFinite(requestedSkillLevel)
         ? Math.max(0, Math.min(20, Math.trunc(requestedSkillLevel)))
         : 20,
+      movetimeMs:
+        Number.isFinite(requestedMovetime) && requestedMovetime > 0
+          ? Math.max(50, Math.min(10000, Math.trunc(requestedMovetime)))
+          : null,
       cancelled: false,
     };
   };
@@ -110,7 +115,11 @@
       }
 
       record.worker.postMessage(`position fen ${request.fen}`);
-      record.worker.postMessage(`go depth ${request.depth}`);
+      const goCmd =
+        request.movetimeMs !== null
+          ? `go depth ${request.depth} movetime ${request.movetimeMs}`
+          : `go depth ${request.depth}`;
+      record.worker.postMessage(goCmd);
     } catch (error) {
       record.restart?.(error instanceof Error ? error.message : String(error));
     }

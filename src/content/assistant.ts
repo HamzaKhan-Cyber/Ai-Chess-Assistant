@@ -411,11 +411,28 @@ export class ChessAssistant {
     const threat = detectThreats(placement, this.playerColor, score);
     this.panel.updateThreat(threat);
 
-    const baseDepth = this.autoPlayManager.isAutoPlayActive()
+    const isAuto = this.autoPlayManager.isAutoPlayActive();
+    const baseDepth = isAuto
       ? this.engine.getAutoPlayDepth()
       : this.engine.getAnalysisDepth();
     const adaptiveDepth = getAdaptiveClockDepth(this.currentClock, baseDepth);
-    this.engine.analyze(fen, adaptiveDepth);
+    const baseMovetime =
+      typeof this.engine.getSearchMovetimeMs === 'function'
+        ? this.engine.getSearchMovetimeMs(isAuto)
+        : undefined;
+    const adaptiveMovetime =
+      baseMovetime !== undefined
+        ? this.currentClock?.isPanicTime === true
+          ? Math.min(150, baseMovetime)
+          : this.currentClock?.isTimeTrouble === true
+            ? Math.min(350, baseMovetime)
+            : baseMovetime
+        : undefined;
+    if (adaptiveMovetime !== undefined) {
+      this.engine.analyze(fen, adaptiveDepth, adaptiveMovetime);
+    } else {
+      this.engine.analyze(fen, adaptiveDepth);
+    }
   }
 
   private handleAutoPlayToggle(active: boolean): void {

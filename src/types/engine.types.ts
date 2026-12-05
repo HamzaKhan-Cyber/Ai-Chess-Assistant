@@ -47,33 +47,39 @@ export interface EngineEvent {
 /** Engine event listener */
 export type EngineEventListener = (event: EngineEvent) => void;
 
-/** Default engine configuration */
+/** Default engine configuration (fast sub-second NNUE search) */
 export const DEFAULT_ENGINE_CONFIG: EngineConfig = {
   workerPath: 'engine/stockfish.js',
-  defaultDepth: 15,
+  defaultDepth: 14,
   autoPlayDepth: 10,
 };
 
-/** Strict Chess.com-calibrated Brilliant (!!) Move Hunter: MultiPV 3 @ Depth 22. */
+/** Strict Chess.com-calibrated Brilliant (!!) Move Hunter: fast MultiPV 3 @ Depth 16 (<= 900ms). */
 export const BRILLIANT_ENGINE_CONFIG = {
-  defaultDepth: 22,
-  autoPlayDepth: 14,
-  hashSizeMb: 256,
+  defaultDepth: 16,
+  autoPlayDepth: 12,
+  hashSizeMb: 64,
   multiPv: 3,
+  movetimeMs: 900,
+  autoMovetimeMs: 450,
 } as const;
 
-/** Compare five engine lines for active, tactically sound attacking play. */
+/** Compare five engine lines for fast, tactically sound attacking play (<= 800ms). */
 export const ATTACK_ENGINE_CONFIG = {
-  defaultDepth: 18,
+  defaultDepth: 14,
   autoPlayDepth: 10,
   hashSizeMb: 64,
   multiPv: 5,
+  movetimeMs: 800,
+  autoMovetimeMs: 400,
 } as const;
 
-/** Slightly deeper quick searches for king safety and threatened-piece defense. */
+/** Fast MultiPV 5 searches for king safety and threatened-piece defense (<= 800ms). */
 export const DEFENSIVE_ENGINE_CONFIG = {
-  defaultDepth: 18,
-  autoPlayDepth: 12,
+  defaultDepth: 14,
+  autoPlayDepth: 11,
   hashSizeMb: 64,
   multiPv: 5,
+  movetimeMs: 800,
+  autoMovetimeMs: 450,
 } as const;

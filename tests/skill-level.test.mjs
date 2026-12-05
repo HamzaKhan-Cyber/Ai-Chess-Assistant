@@ -55,7 +55,7 @@ test('getEloConfig clamps ratings and returns correct tier configurations', () =
   assert.equal(high.rating, MAX_ELO);
   assert.equal(high.tier, 'max');
   assert.equal(high.skillLevel, 20);
-  assert.equal(high.targetDepth, 22);
+  assert.equal(high.targetDepth, 16);
   assert.equal(high.bestProbability, 1.0);
 
   // Test Club level (1500)
@@ -69,7 +69,7 @@ test('getEloConfig clamps ratings and returns correct tier configurations', () =
   const gm = getEloConfig(2500);
   assert.equal(gm.tier, 'grandmaster');
   assert.equal(gm.skillLevel, 19);
-  assert.equal(gm.targetDepth, 20);
+  assert.equal(gm.targetDepth, 15);
   assert.equal(gm.blunderProbability, 0.0);
 });
 

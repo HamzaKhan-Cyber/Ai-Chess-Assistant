@@ -93,17 +93,19 @@ function createHarness(randomValues = []) {
   const types = {
     DEFAULT_ENGINE_CONFIG: {
       workerPath: 'engine/stockfish.js',
-      defaultDepth: 15,
+      defaultDepth: 14,
       autoPlayDepth: 10,
     },
     BRILLIANT_ENGINE_CONFIG: {
-      defaultDepth: 22,
-      autoPlayDepth: 14,
-      hashSizeMb: 256,
+      defaultDepth: 16,
+      autoPlayDepth: 12,
+      hashSizeMb: 64,
       multiPv: 3,
+      movetimeMs: 900,
+      autoMovetimeMs: 450,
     },
-    ATTACK_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 10, hashSizeMb: 64, multiPv: 5 },
-    DEFENSIVE_ENGINE_CONFIG: { defaultDepth: 18, autoPlayDepth: 12, hashSizeMb: 64, multiPv: 5 },
+    ATTACK_ENGINE_CONFIG: { defaultDepth: 14, autoPlayDepth: 10, hashSizeMb: 64, multiPv: 5, movetimeMs: 800, autoMovetimeMs: 400 },
+    DEFENSIVE_ENGINE_CONFIG: { defaultDepth: 14, autoPlayDepth: 11, hashSizeMb: 64, multiPv: 5, movetimeMs: 800, autoMovetimeMs: 450 },
   };
 
   const engineModule = evaluateCommonJs(
@@ -172,7 +174,8 @@ test('retained Elo mode requests MultiPV 5 and selects a bounded alternative', (
   assert.equal(request.multiPv, 5);
   assert.equal(request.skillLevel, 9);
   assert.equal(request.depth, 8);
-  assert.equal(request.hashSizeMb, 16);
+  assert.equal(request.hashSizeMb, 32);
+  assert.equal(request.movetimeMs, 350);
 
   harness.emit({
     type: 'message',
@@ -217,7 +220,8 @@ test('Normal keeps MultiPV 1 while Brilliant Mode runs MultiPV 5 sacrifice hunte
   assert.equal(normalRequest.multiPv, 1);
   assert.equal(normalRequest.skillLevel, 20);
   assert.equal(normalRequest.depth, 10);
-  assert.equal(normalRequest.hashSizeMb, 16);
+  assert.equal(normalRequest.hashSizeMb, 32);
+  assert.equal(normalRequest.movetimeMs, 250);
 
   harness.emit({
     type: 'message',
@@ -232,18 +236,19 @@ test('Normal keeps MultiPV 1 while Brilliant Mode runs MultiPV 5 sacrifice hunte
   const brilliantRequest = harness.analyses().at(-1);
   assert.equal(brilliantRequest.multiPv, 3);
   assert.equal(brilliantRequest.skillLevel, 20);
-  assert.equal(brilliantRequest.depth, 14);
-  assert.equal(brilliantRequest.hashSizeMb, 256);
+  assert.equal(brilliantRequest.depth, 12);
+  assert.equal(brilliantRequest.hashSizeMb, 64);
+  assert.equal(brilliantRequest.movetimeMs, 450);
 
   harness.emit({
     type: 'message',
     requestId: brilliantRequest.requestId,
-    message: 'info depth 14 multipv 1 score cp 155 pv e1g1 d5c4',
+    message: 'info depth 12 multipv 1 score cp 155 pv e1g1 d5c4',
   });
   harness.emit({
     type: 'message',
     requestId: brilliantRequest.requestId,
-    message: 'info depth 14 multipv 2 score cp 145 pv d3h7 g8h7',
+    message: 'info depth 12 multipv 2 score cp 145 pv d3h7 g8h7',
   });
   harness.emit({
     type: 'message',
@@ -320,10 +325,10 @@ test('Defensive protects a threatened queen and preserves the selected score/mat
   harness.engine.analyzeQuick('6k1/8/8/6p1/7Q/8/8/1N4K1 w - - 0 1');
   const request = harness.analyses().at(-1);
   assert.equal(request.multiPv, 5);
-  assert.equal(request.depth, 12);
+  assert.equal(request.depth, 11);
   assert.equal(request.hashSizeMb, 64);
-  harness.emit({ type: 'message', requestId: request.requestId, message: 'info depth 12 multipv 1 score cp 150 pv b1c3 g5h4' });
-  harness.emit({ type: 'message', requestId: request.requestId, message: 'info depth 12 multipv 2 score cp 130 pv h4e1 g8f7' });
+  harness.emit({ type: 'message', requestId: request.requestId, message: 'info depth 11 multipv 1 score cp 150 pv b1c3 g5h4' });
+  harness.emit({ type: 'message', requestId: request.requestId, message: 'info depth 11 multipv 2 score cp 130 pv h4e1 g8f7' });
   harness.emit({ type: 'message', requestId: request.requestId, message: 'bestmove b1c3' });
   assert.equal(harness.engine.getBestMove(), 'h4e1');
   assert.equal(harness.engine.getScore(), 130);

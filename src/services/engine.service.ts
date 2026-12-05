@@ -25,6 +25,7 @@ interface AnalysisRequest {
   hashSizeMb: number;
   multiPv: number;
   skillLevel: number;
+  movetimeMs: number;
 }
 
 interface HostResponse {
@@ -121,7 +122,7 @@ export class EngineService {
   }
 
   /** Replace any older queued/running search with this position. */
-  public analyze(fen: FENString, depth?: Depth): void {
+  public analyze(fen: FENString, depth?: Depth, movetimeMs?: number): void {
     if (!this.initialized || this.sessionId === null) {
       console.error('[EngineService] Engine host not initialized');
       return;
@@ -137,9 +138,10 @@ export class EngineService {
       requestId: ++this.requestSequence,
       fen,
       depth: depth ?? this.getAnalysisDepth(),
-      hashSizeMb: styleConfig?.hashSizeMb ?? 16,
+      hashSizeMb: styleConfig?.hashSizeMb ?? 32,
       multiPv: this.eloRating !== null ? 5 : styleConfig?.multiPv ?? 1,
       skillLevel: this.eloRating !== null ? getEloConfig(this.eloRating).skillLevel : 20,
+      movetimeMs: movetimeMs ?? this.getSearchMovetimeMs(false),
     };
 
     this.state = 'analyzing';
@@ -169,7 +171,18 @@ export class EngineService {
   }
 
   public analyzeQuick(fen: FENString): void {
-    this.analyze(fen, this.getAutoPlayDepth());
+    this.analyze(fen, this.getAutoPlayDepth(), this.getSearchMovetimeMs(true));
+  }
+
+  public getSearchMovetimeMs(isAutoPlay: boolean = false): number {
+    const styleConfig = this.getStyleConfig();
+    if (styleConfig !== null) {
+      return isAutoPlay ? styleConfig.autoMovetimeMs : styleConfig.movetimeMs;
+    }
+    if (this.eloRating !== null) {
+      return isAutoPlay ? 350 : 650;
+    }
+    return isAutoPlay ? 250 : 500;
   }
 
   public setBrilliantMode(active: boolean): void {
@@ -361,6 +374,7 @@ export class EngineService {
       hashSizeMb: request.hashSizeMb,
       multiPv: request.multiPv,
       skillLevel: request.skillLevel,
+      movetimeMs: request.movetimeMs,
     }, sessionId);
   }
 
